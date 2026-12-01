@@ -1,0 +1,15 @@
+build*/
+**/build*/
+managed_components/
+**/managed_components/
+sdkconfig
+sdkconfig.old
+__pycache__/
+*.pyc
+*.jks
+*.keystore
+*.apk
+*.bin
+*.elf
+.env*
+.DS_Store
