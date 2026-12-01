@@ -1,4 +1,5 @@
 #include "companion.hpp"
+#include "companion_schedule.hpp"
 #include "host/ble_hs.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
@@ -15,6 +16,7 @@ static const ble_uuid128_t sample=BLE_UUID128_INIT(1,0,0,0,0,0,0,0x80,0,0x49,0x5
 static std::atomic<uint16_t> conn{BLE_HS_CONN_HANDLE_NONE};static std::atomic<bool> subscribed{false},needAdv{false};
 static uint16_t sampleHandle;static QueueHandle_t updates;static gti::CollectorConfig config;
 static portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
+static gti::schedule::Scheduler sched;
 static int access(uint16_t,uint16_t,ble_gatt_access_ctxt* c,void*){
  if(c->op==BLE_GATT_ACCESS_OP_READ_CHR){uint8_t b[8];portENTER_CRITICAL(&mux);gti::encodeConfig(config,b);portEXIT_CRITICAL(&mux);return os_mbuf_append(c->om,b,8)?BLE_ATT_ERR_INSUFFICIENT_RES:0;}
  if(c->op!=BLE_GATT_ACCESS_OP_WRITE_CHR)return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
@@ -44,6 +46,22 @@ void advertise(){
  if(ble_gap_adv_start(type,nullptr,BLE_HS_FOREVER,&p,gap,nullptr))needAdv=true;
 }
 static void put32(uint8_t* p,uint32_t v){for(int i=0;i<4;i++)p[i]=v>>(8*i);}
+
+// Packet v1 bytes stay IDENTICAL; only slot scheduling moves into gti::schedule.
+static void buildMetricPacket(uint8_t* b,const gti::Snapshot& s,uint8_t idx){
+ b[0]=1;b[1]=1;b[2]=gti::Engine::pid(gti::MetricId(idx));
+ const auto& m=s.metrics[idx];
+ b[3]=(m.valid?1:0)|(uint8_t(m.support)<<1);
+ put32(b+4,s.epoch);put32(b+8,s.now);
+ float v=m.value;memcpy(b+12,&v,4);
+ put32(b+16,m.valid?uint32_t(s.now-m.at):UINT32_MAX);
+}
+static void buildStatusPacket(uint8_t* b,const gti::Snapshot& s){
+ b[0]=1;b[1]=2;b[2]=uint8_t(s.state);b[3]=s.linked;
+ put32(b+4,s.epoch);put32(b+8,s.now);
+ put32(b+12,s.timeouts);put32(b+16,s.recoveries);
+}
+
 void tick(gti::Engine& engine,const gti::Snapshot& s){
  static bool loaded=false;if(!loaded){engine.configure(config);loaded=true;}
  if(needAdv.exchange(false)&&conn==BLE_HS_CONN_HANDLE_NONE)advertise();
@@ -54,13 +72,17 @@ void tick(gti::Engine& engine,const gti::Snapshot& s){
    if(rc==ESP_OK){portENTER_CRITICAL(&mux);config=next;portEXIT_CRITICAL(&mux);engine.configure(next);}
   }
  }
- static uint64_t last=0;static unsigned index=0;
- if(!subscribed||conn==BLE_HS_CONN_HANDLE_NONE||s.now-last<40)return;
+ static uint64_t last=0;
+ if(!subscribed||conn==BLE_HS_CONN_HANDLE_NONE||s.now-last<gti::schedule::SLOT_MS)return;
  last=s.now;
- uint8_t b[20]{};b[0]=1;
- if(index==gti::MetricCount){b[1]=2;b[2]=uint8_t(s.state);b[3]=s.linked;put32(b+4,s.epoch);put32(b+8,s.now);put32(b+12,s.timeouts);put32(b+16,s.recoveries);index=0;}
- else {const auto& m=s.metrics[index];b[1]=1;b[2]=gti::Engine::pid(gti::MetricId(index));b[3]=(m.valid?1:0)|(uint8_t(m.support)<<1);put32(b+4,s.epoch);put32(b+8,s.now);float v=m.value;memcpy(b+12,&v,4);put32(b+16,m.valid?uint32_t(s.now-m.at):UINT32_MAX);index++;}
+ gti::CollectorConfig cfgCopy;
+ portENTER_CRITICAL(&mux);cfgCopy=config;portEXIT_CRITICAL(&mux);
+ auto d=sched.next(cfgCopy,s);
+ if(d.kind==gti::schedule::Pick::None)return;
+ uint8_t b[20]{};
+ if(d.kind==gti::schedule::Pick::Status)buildStatusPacket(b,s);
+ else buildMetricPacket(b,s,d.id);
  auto* packet=ble_hs_mbuf_from_flat(b,20);
- if(packet)ble_gatts_notify_custom(conn,sampleHandle,packet);
+ if(packet && !ble_gatts_notify_custom(conn,sampleHandle,packet))sched.commit(d,s);
 }
 }
