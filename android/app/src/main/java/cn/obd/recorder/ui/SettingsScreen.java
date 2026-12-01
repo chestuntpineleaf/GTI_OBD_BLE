@@ -62,7 +62,7 @@ public final class SettingsScreen extends Screen {
 
     private static int rateIndex(int ms) {
         for (int i = 0; i < Plan.INTERVALS.length; i++) if (Plan.INTERVALS[i] == ms) return i;
-        return 1;
+        return 2;
     }
 
     private void tint(Switch s) {

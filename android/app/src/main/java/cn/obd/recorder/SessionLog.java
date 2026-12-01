@@ -26,7 +26,7 @@ public final class SessionLog implements Closeable {
         if(!directory.mkdirs())throw new IOException("Cannot create session directory");
         stream=new FileOutputStream(new File(directory,"events.jsonl"),true);
         JSONObject meta=new JSONObject();
-        meta.put("schema",1);meta.put("app_version","0.7.0");meta.put("session_id",id);
+        meta.put("schema",1);meta.put("app_version","0.8.0");meta.put("session_id",id);
         meta.put("target",target);meta.put("manufacturer",Build.MANUFACTURER);meta.put("model",Build.MODEL);
         meta.put("android",Build.VERSION.RELEASE);meta.put("sdk",Build.VERSION.SDK_INT);
         meta.put("timezone",TimeZone.getDefault().getID());meta.put("capture_scope","this_app_GATT_and_matching_advertisements");
@@ -151,7 +151,7 @@ public final class SessionLog implements Closeable {
                 z.closeEntry();
             }
             z.putNextEntry(new ZipEntry("README.txt"));
-            z.write(("GTI 副仪表 0.7.0\n本 ZIP 记录本 App 的 BLE 通信，不是系统 HCI 抓包。\n"+
+            z.write(("GTI 副仪表 0.8.0\n本 ZIP 记录本 App 的 BLE 通信，不是系统 HCI 抓包。\n"+
                 "wall_time_ms 为手机时间，elapsed_ns 为单调时钟。rx_raw 优先保留原始字节；frame 为解析结果。\n"+
                 "采集中导出为文件长度快照，最后一行可能不完整；停止后再次导出可获得完整尾部。\n"+
                 "可能包含设备地址、VIN 或设备输出的其他信息，请按需分享。\n").getBytes(StandardCharsets.UTF_8));

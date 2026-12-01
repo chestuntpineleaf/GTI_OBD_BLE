@@ -8,14 +8,14 @@ import android.content.SharedPreferences;
  * The ESP32 only applies it after a write and a matching read-back.
  */
 public final class Plan {
-    public static final int[] INTERVALS = {1000, 500, 250};
+    public static final int[] INTERVALS = {1000, 500, 250, 100};
     public static final int CORE_MASK = 0x3ff, ALL_MASK = 0xffffff;
     private static final String PREFS = "companion";
 
     private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, 0); }
 
     public static int mask(Context c) { return sanitize(prefs(c).getInt("mask", ALL_MASK)); }
-    public static int interval(Context c) { return sanitizeInterval(prefs(c).getInt("interval", 500)); }
+    public static int interval(Context c) { return sanitizeInterval(prefs(c).getInt("interval", cn.obd.recorder.CompanionProtocol.DEFAULT_INTERVAL)); }
     /** True while the phone has a plan the ESP32 has not confirmed yet. */
     public static boolean pending(Context c) { return prefs(c).getBoolean("pending", false); }
     public static boolean demo(Context c) { return prefs(c).getBoolean("demo", false); }
@@ -32,7 +32,9 @@ public final class Plan {
 
     public static boolean enabled(int mask, Metric m) { return m.derived() ? true : (mask & (1 << m.index)) != 0; }
     static int sanitize(int mask) { return (mask | CORE_MASK) & ALL_MASK; }
-    static int sanitizeInterval(int ms) { return ms < 250 ? 250 : ms > 1000 ? 1000 : ms; }
+    static int sanitizeInterval(int ms) {
+        return Math.max(cn.obd.recorder.CompanionProtocol.MIN_INTERVAL, Math.min(cn.obd.recorder.CompanionProtocol.MAX_INTERVAL, ms));
+    }
 
     private Plan() {}
 }

@@ -54,10 +54,17 @@
     <string name="gauge_desc_value">转速 %1$s，车速 %2$s</string>
     <string name="tile_peak">本次最高 %1$s %2$s</string>
     <string name="trend_title">近 60 秒</string>
+    <string-array name="dash_modes">
+        <item>转速表</item>
+        <item>三段式</item>
+        <item>增压</item>
+    </string-array>
+    <string name="boost_desc">增压 %1$s bar</string>
+    <string name="boost_sub">MAP %1$s kPa · BARO %2$s kPa</string>
     <string name="legend_rpm">转速 %1$s</string>
     <string name="legend_boost">增压 %1$s</string>
     <string name="chart_now">现在</string>
-    <string name="dash_footer">数据由 ESP32 读取后转发，手机只接收和记录。增压 = 进气绝对压力 − 大气压力；燃油轨压不是增压。点任一数值看 2 分钟曲线。</string>
+    <string name="dash_footer">数据由 ESP32 读取后转发，手机只接收和记录。增压 = 进气绝对压力 − 大气压力；燃油轨压不是增压。左右滑动表盘切换：转速表 / 三段式 / 增压。点任一数值看 2 分钟曲线。</string>
     <string name="banner_demo">正在显示演示数据，不是本车读数。</string>
     <string name="banner_demo_off">关闭演示</string>
     <string name="banner_stopped">已结束采集。</string>
@@ -137,11 +144,12 @@
 
     <!-- Settings -->
     <string name="set_rate">刷新节奏</string>
-    <string name="set_rate_hint">这是 ESP32 向车辆请求的总次数上限，不是每个指标的刷新率。快速档待实车验证。</string>
+    <string name="set_rate_hint">ESP32 向车辆请求的总次数上限，由所有指标分享。转速、进气压力、节气门、车速优先；当前页面上的指标再优先。默认 4 次/秒；10 次/秒为实验档，待实车验证，适配器跟不上时会自动变慢。</string>
     <string-array name="rates">
-        <item>保守 1 次/秒</item>
-        <item>默认 2 次/秒</item>
-        <item>快速 4 次/秒</item>
+        <item>1 次/秒</item>
+        <item>2 次/秒</item>
+        <item>4 次/秒</item>
+        <item>10 次/秒</item>
     </string-array>
     <string name="set_metrics">扩展指标</string>
     <string name="set_metrics_hint">转速、车速、水温、机油温、进气压力、大气压力、进气温、节气门、电压、负荷这十项始终采集。</string>

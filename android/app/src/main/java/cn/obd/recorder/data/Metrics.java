@@ -20,14 +20,15 @@ public final class Metrics {
             "MAF", "TIMING", "STFT", "LTFT", "RAIL", "CAT", "ABS LOAD", "λ CMD", "AMBIENT", "PEDAL D", "PEDAL E",
             "REL TPS", "CMD TPS", "FUEL"};
     // group, decimals, min, max, coldBelow, warnBelow, warnAbove, alarmAbove
+    // Temperature thresholds match firmware/main/dashboard.cpp (COOLANT 70/110/118, OIL 70/125/135, IAT 55/70).
     private static final float[][] SPEC = {
             {Metric.GROUP_ENGINE, 0, 0, 7000, N, N, 6000, 6500},
             {Metric.GROUP_ENGINE, 0, 0, 240, N, N, N, N},
             {Metric.GROUP_TEMP, 0, 40, 130, 70, N, 110, 118},
-            {Metric.GROUP_TEMP, 0, 40, 150, 70, N, 115, 125},
+            {Metric.GROUP_TEMP, 0, 40, 150, 70, N, 125, 135},
             {Metric.GROUP_AIR, 0, 0, 255, N, N, N, N},
             {Metric.GROUP_AIR, 0, 70, 110, N, N, N, N},
-            {Metric.GROUP_TEMP, 0, -20, 80, N, N, 55, 65},
+            {Metric.GROUP_TEMP, 0, -20, 80, N, N, 55, 70},
             {Metric.GROUP_AIR, 0, 0, 100, N, N, N, N},
             {Metric.GROUP_FUEL, 1, 10, 16, N, 12.2f, 15.2f, N},
             {Metric.GROUP_ENGINE, 0, 0, 100, N, N, N, N},
