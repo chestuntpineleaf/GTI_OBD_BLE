@@ -1,12 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#55DCC7</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorPrimary">@color/bg</item>
+        <item name="android:colorControlActivated">@color/accent</item>
+        <item name="android:colorControlNormal">@color/text_dim</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text_muted</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:windowBackground">#10191D</item>
-        <item name="android:navigationBarColor">#10191D</item>
-        <item name="android:statusBarColor">#10191D</item>
-        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:alertDialogTheme">@style/DialogTheme</item>
+        <item name="android:fontFamily">sans-serif</item>
     </style>
+    <style name="DialogTheme" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:windowBackground">@drawable/bg_dialog</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text_muted</item>
+    </style>
+
+    <!-- Text -->
+    <style name="T" />
+    <style name="T.Title"><item name="android:textSize">20sp</item><item name="android:textColor">@color/text</item><item name="android:fontFamily">sans-serif-medium</item></style>
+    <style name="T.Section"><item name="android:textSize">16sp</item><item name="android:textColor">@color/text</item><item name="android:fontFamily">sans-serif-medium</item></style>
+    <style name="T.Body"><item name="android:textSize">14sp</item><item name="android:textColor">@color/text</item><item name="android:lineSpacingExtra">3dp</item></style>
+    <style name="T.Muted"><item name="android:textSize">13sp</item><item name="android:textColor">@color/text_muted</item><item name="android:lineSpacingExtra">3dp</item></style>
+    <style name="T.Caption"><item name="android:textSize">11sp</item><item name="android:textColor">@color/text_muted</item><item name="android:letterSpacing">0.12</item><item name="android:fontFamily">sans-serif-medium</item><item name="android:textAllCaps">true</item></style>
+    <style name="T.Value"><item name="android:textSize">30sp</item><item name="android:textColor">@color/text</item><item name="android:fontFamily">sans-serif-condensed</item><item name="android:textStyle">bold</item><item name="android:fontFeatureSettings">tnum</item><item name="android:includeFontPadding">false</item><item name="android:maxLines">1</item></style>
+    <style name="T.Unit"><item name="android:textSize">12sp</item><item name="android:textColor">@color/text_muted</item></style>
+
+    <!-- Containers and controls -->
+    <style name="Card">
+        <item name="android:background">@drawable/bg_card</item>
+        <item name="android:padding">@dimen/card_padding</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+    <style name="Btn">
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:gravity">center</item>
+    </style>
+    <style name="Btn.Primary"><item name="android:background">@drawable/btn_primary</item><item name="android:textColor">@color/text</item></style>
+    <style name="Btn.Tonal"><item name="android:background">@drawable/btn_tonal</item><item name="android:textColor">@color/text</item></style>
+    <style name="Btn.Text"><item name="android:background">@drawable/btn_text</item><item name="android:textColor">@color/accent</item><item name="android:minHeight">40dp</item><item name="android:paddingStart">12dp</item><item name="android:paddingEnd">12dp</item></style>
 </resources>

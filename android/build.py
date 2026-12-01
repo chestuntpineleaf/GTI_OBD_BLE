@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import pathlib
+import re
 import shutil
 import subprocess
 import zipfile
@@ -45,7 +46,8 @@ def main():
              '-alias','obd-local','-keyalg','RSA','-keysize','3072','-validity','3650',
              '-dname','CN=OBD Observer Local Development','-storetype','JKS'])
         key.chmod(0o600)
-    apk=out/'OBD-Observer-0.6.2.apk'
+    version=re.search(r'versionName="([^"]+)"',(ROOT/'app/src/main/AndroidManifest.xml').read_text()).group(1)
+    apk=out/f'GTI-Companion-{version}.apk'
     run([jdk/'bin/java','-jar',bt/'lib/apksigner.jar','sign','--ks',key,'--ks-pass','pass:android',
          '--key-pass','pass:android','--ks-key-alias','obd-local','--out',apk,out/'aligned.apk'])
     run([jdk/'bin/java','-jar',bt/'lib/apksigner.jar','verify','--verbose','--print-certs',apk])
