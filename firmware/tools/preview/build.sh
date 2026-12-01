@@ -2,21 +2,28 @@
 # Host preview harness build — clang/clang++, no package install, no cmake.
 # Usage: ./build.sh [after|before]
 #   after  (default): link firmware/main/dashboard.{cpp,hpp} (current tree)
-#   before          : link rescued original dashboard from fw-work/before_src
+#   before          : link the dashboard from git commit $BEFORE_REF (default d5700fd, the original)
 #
-# Output lives in $FW_WORK (default: /Users/lisongye/.kiro/crew/scratch/c7365798/fw-work)
+# Output lives in $FW_WORK (default: firmware/build-preview, git-ignored; LVGL v9.5.0 is cloned there on first run)
 #   $FW_WORK/preview/preview_<mode>            compiled binary
 #   $FW_WORK/preview/<mode>_<scene>.png         rendered PNGs
 set -euo pipefail
 MODE="${1:-after}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 FW="$(cd "$HERE/../.." && pwd)"            # .../firmware
-FW_WORK="${FW_WORK:-/Users/lisongye/.kiro/crew/scratch/c7365798/fw-work}"
+FW_WORK="${FW_WORK:-$FW/build-preview}"
 OUT="$FW_WORK/preview"
 LVGL="$FW_WORK/lvgl"
 mkdir -p "$OUT"
+if [[ ! -f "$LVGL/lvgl.h" ]]; then
+  git clone --depth 1 --branch v9.5.0 https://github.com/lvgl/lvgl.git "$LVGL"
+fi
 
 if [[ "$MODE" == "before" ]]; then
+  mkdir -p "$FW_WORK/before_src"
+  for f in dashboard.cpp dashboard.hpp; do
+    git -C "$FW" show "${BEFORE_REF:-d5700fd}:firmware/main/$f" > "$FW_WORK/before_src/$f"
+  done
   DASH_SRC="$FW_WORK/before_src/dashboard.cpp"
   DASH_INC="-I$FW_WORK/before_src -I$FW/core"
 else

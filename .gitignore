@@ -13,3 +13,4 @@ __pycache__/
 *.elf
 .env*
 .DS_Store
+firmware/build-preview/
