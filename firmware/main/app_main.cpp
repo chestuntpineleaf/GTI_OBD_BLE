@@ -115,6 +115,8 @@ static void uiTimer(lv_timer_t*) {
   s = sharedSnapshot;
   portEXIT_CRITICAL(&snapshotMux);
   dashboard.update(s, uint32_t(std::min<uint64_t>(nowMs() - displayStarted, 2001)));
+  // Page-aware polling: metrics on the visible page are read about 3x more often.
+  app.engine.focus(dashboard.focusMask());
 }
 static void console(void*) {
   char line[80];

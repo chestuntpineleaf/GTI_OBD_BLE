@@ -87,6 +87,16 @@ done
 
 echo "[2/3] compiling dashboard + core + font + preview_main"
 "$CXX" "${CXXFLAGS[@]}" -c "$DASH_SRC" -o "$OBJDIR/dashboard.o"
+# Round-2 split: compile the per-page sidecars when they exist in the chosen tree.
+DASH_DIR="$(dirname "$DASH_SRC")"
+DASH_EXTRA_OBJS=()
+for side in dashboard_main dashboard_pages dashboard_trend dashboard_info; do
+  src="$DASH_DIR/$side.cpp"
+  if [[ -f "$src" ]]; then
+    "$CXX" "${CXXFLAGS[@]}" -c "$src" -o "$OBJDIR/$side.o"
+    DASH_EXTRA_OBJS+=("$OBJDIR/$side.o")
+  fi
+done
 "$CXX" "${CXXFLAGS[@]}" -c "$FW/core/engine.cpp"   -o "$OBJDIR/engine.o"
 "$CXX" "${CXXFLAGS[@]}" -c "$FW/core/protocol.cpp" -o "$OBJDIR/protocol.o"
 "$CXX" "${CXXFLAGS[@]}" -c "$FW/core/elm.cpp"      -o "$OBJDIR/elm.o"
@@ -96,6 +106,7 @@ echo "[2/3] compiling dashboard + core + font + preview_main"
 echo "[3/3] linking preview_$MODE"
 "$CXX" "${CXXFLAGS[@]}" -o "$OUT/preview_$MODE" \
     "$OBJDIR/preview_main.o" "$OBJDIR/dashboard.o" \
+    "${DASH_EXTRA_OBJS[@]+${DASH_EXTRA_OBJS[@]}}" \
     "$OBJDIR/engine.o" "$OBJDIR/protocol.o" "$OBJDIR/elm.o" \
     "$OBJDIR/gti_digits_84.o" \
     $(cat "$OBJDIR/.manifest") \
