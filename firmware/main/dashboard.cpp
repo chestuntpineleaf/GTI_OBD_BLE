@@ -309,9 +309,14 @@ void Dashboard::update(const gti::Snapshot& s, uint32_t bootMs) {
   }
   // Detect LIVE transition on a new epoch → start self-test sweep (page 0 only, cosmetic).
   bool live = (s.state == gti::State::Live);
-  if (live && (!wasLive_ || s.epoch != lastEpochSeen_)) {
+  if (s.epoch != lastEpochSeen_) {
+    // New 2S connection: forget hysteresis states so an old alarm colour cannot stick.
+    for (int& t : thermalState_) t = 0;
+  }
+  // At most one sweep per 10 s, so a quick reconnect does not replay it.
+  if (live && (!wasLive_ || s.epoch != lastEpochSeen_) && (sweepStartMs_ == 0 || bootMs - sweepStartMs_ > 10000)) {
     sweepActive_ = true;
-    sweepStartMs_ = bootMs;
+    sweepStartMs_ = bootMs ? bootMs : 1;
   }
   if (sweepActive_ && bootMs - sweepStartMs_ >= 1200) sweepActive_ = false;
   wasLive_ = live;
