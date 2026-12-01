@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include "protocol.hpp"
 #include "elm.hpp"
 #include "companion_protocol.hpp"
@@ -61,6 +62,8 @@ class Engine : private DecoderSink {
     uint64_t sent = 0, deadline = 0;
   } pending_;
   std::array<uint64_t, MetricCount> due_{};
+  std::array<uint64_t, MetricCount> lastReq_{};
+  std::atomic<uint32_t> focus_{0};
   std::array<uint8_t, MetricCount> pidFailures_{};
   std::array<uint32_t, 3> capabilities_{};
   std::array<bool, 3> capKnown_{};
@@ -78,9 +81,14 @@ class Engine : private DecoderSink {
   void giveUp();
   void updateCapabilities();
   int chooseMetric();
+  bool schedulable(int) const;
+  double period(int) const;
   int discovery();
 
 public:
+  /** Metrics shown on the visible page (bit = MetricId); they are polled about 3x more often.
+   *  Safe to call from the UI task. */
+  void focus(uint32_t mask);
   explicit Engine(EnginePort& p, bool elm=false) : port_(p), elm_(elm) {
     for (size_t i = 0; i < MetricCount; i++)
       snap_.metrics[i].support = i <= Coolant ? Support::Observed : Support::Unknown;

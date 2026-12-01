@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Design tokens shared with the ESP32 dashboard (firmware/main/dashboard.cpp: BG 040507, RED f33449). -->
+<resources>
+    <color name="bg">#FF050607</color>
+    <color name="surface">#FF0E1013</color>
+    <color name="surface_high">#FF161A1E</color>
+    <color name="outline">#FF23282E</color>
+    <color name="outline_soft">#FF171A1F</color>
+    <color name="text">#FFF4F5F5</color>
+    <color name="text_muted">#FF8A9097</color>
+    <color name="text_dim">#FF535960</color>
+    <color name="accent">#FFF33449</color>
+    <color name="accent_pressed">#FFC92639</color>
+    <color name="accent_soft">#26F33449</color>
+    <color name="ok">#FF3DDC97</color>
+    <color name="warn">#FFFFB547</color>
+    <color name="info">#FF5CC8FF</color>
+    <color name="alarm">#FFFF4D5E</color>
+    <color name="track">#FF1A1D22</color>
+    <color name="icon_bg">#FF0A0B0D</color>
+</resources>

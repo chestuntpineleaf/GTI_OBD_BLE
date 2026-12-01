@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+    <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none"
+        android:paddingStart="@dimen/page_padding" android:paddingEnd="@dimen/page_padding" android:clipToPadding="false" android:layout_marginTop="4dp">
+        <LinearLayout android:id="@+id/groups" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" />
+    </HorizontalScrollView>
+    <TextView android:id="@+id/metrics_summary" style="@style/T.Muted" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingStart="@dimen/page_padding" android:paddingEnd="@dimen/page_padding" android:layout_marginTop="10dp" />
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <LinearLayout android:id="@+id/metric_list" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+            android:paddingStart="@dimen/page_padding" android:paddingEnd="@dimen/page_padding" android:paddingBottom="16dp" />
+    </ScrollView>
+</LinearLayout>

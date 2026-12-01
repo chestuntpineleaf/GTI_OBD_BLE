@@ -64,7 +64,7 @@ public final class CaptureReport {
             .put("limitations","This app's GATT only, not Android HCI. Unattempted is not unsupported. Deep candidates are unverified. Snapshot can end mid-line. Companion samples are a snapshot stream, not every ECU response; board raw logs remain on ESP32.");
     }
     public static String text(JSONObject r)throws Exception {
-        StringBuilder b=new StringBuilder("OBD 采集摘要 0.6.2\n");
+        StringBuilder b=new StringBuilder("OBD 采集摘要 0.8.0\n");
         b.append(r.optBoolean("self_test")?"离线模拟测试，不能当成实车证据。\n":"来自本 App 的通信日志。\n");
         b.append("结束事件：").append(r.optBoolean("session_end_observed")).append("；不完整/损坏行：").append(r.optInt("malformed_lines")).append("\n\n标准指标：请求尝试 / 有效值 / 超时；最小～最大值\n");
         JSONArray rows=r.getJSONArray("standard_metrics");int observed=0;

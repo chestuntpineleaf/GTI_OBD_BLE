@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:paddingStart="@dimen/page_padding" android:paddingEnd="@dimen/page_padding" android:paddingBottom="12dp" android:paddingTop="4dp">
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:orientation="vertical">
+    <LinearLayout android:id="@+id/dash_modes" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginBottom="10dp" />
+    <FrameLayout android:id="@+id/gauge_card" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:background="@drawable/bg_card" android:padding="8dp">
+        <cn.obd.recorder.ui.widget.GaugeView android:id="@+id/gauge" android:layout_width="match_parent" android:layout_height="match_parent" />
+        <cn.obd.recorder.ui.widget.BandsView android:id="@+id/bands" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone" />
+        <cn.obd.recorder.ui.widget.BoostGaugeView android:id="@+id/boost_gauge" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone" />
+    </FrameLayout>
+    </LinearLayout>
+    <ScrollView android:layout_width="0dp" android:layout_weight="1.2" android:layout_height="match_parent" android:layout_marginStart="12dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <LinearLayout android:id="@+id/banner" android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/bg_card"
+        android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="10dp" android:minHeight="48dp"
+        android:paddingStart="16dp" android:paddingEnd="6dp" android:paddingTop="4dp" android:paddingBottom="4dp" android:visibility="gone">
+        <TextView android:id="@+id/banner_text" style="@style/T.Body" android:textSize="13sp" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
+        <TextView android:id="@+id/banner_action" android:layout_width="wrap_content" android:layout_height="40dp" android:gravity="center"
+            android:background="@drawable/btn_text" android:paddingStart="12dp" android:paddingEnd="12dp" android:textColor="@color/accent"
+            android:textSize="14sp" android:fontFamily="sans-serif-medium" android:clickable="true" android:focusable="true" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="10dp">
+        <include android:id="@+id/tile_boost" layout="@layout/view_tile" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" />
+        <include android:id="@+id/tile_oil" layout="@layout/view_tile" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="10dp">
+        <include android:id="@+id/tile_coolant" layout="@layout/view_tile" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" />
+        <include android:id="@+id/tile_intake" layout="@layout/view_tile" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" />
+        <include android:id="@+id/tile_voltage" layout="@layout/view_tile" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="10dp" />
+    </LinearLayout>
+    <LinearLayout style="@style/Card" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+            <TextView style="@style/T.Section" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/trend_title" />
+            <TextView android:id="@+id/trend_legend" style="@style/T.Muted" android:textSize="12sp" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:gravity="end" android:singleLine="true" />
+        </LinearLayout>
+        <cn.obd.recorder.ui.widget.TrendChartView android:id="@+id/trend" android:layout_width="match_parent" android:layout_height="110dp" android:layout_marginTop="8dp" />
+    </LinearLayout>
+    <TextView android:id="@+id/dash_footer" style="@style/T.Muted" android:textSize="12sp" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:text="@string/dash_footer" />
+    </LinearLayout>
+    </ScrollView>
+</LinearLayout>

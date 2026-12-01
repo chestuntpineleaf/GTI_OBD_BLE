@@ -114,7 +114,11 @@ static void uiTimer(lv_timer_t*) {
   portENTER_CRITICAL(&snapshotMux);
   s = sharedSnapshot;
   portEXIT_CRITICAL(&snapshotMux);
-  dashboard.update(s, uint32_t(std::min<uint64_t>(nowMs() - displayStarted, 2001)));
+  // Milliseconds since the display started. Not clamped: the boot animation stops by itself at 2 s,
+  // and easing, pulses, peak fade and page slides need a clock that keeps running.
+  dashboard.update(s, uint32_t(nowMs() - displayStarted));
+  // Page-aware polling: metrics on the visible page are read about 3x more often.
+  app.engine.focus(dashboard.focusMask());
 }
 static void console(void*) {
   char line[80];

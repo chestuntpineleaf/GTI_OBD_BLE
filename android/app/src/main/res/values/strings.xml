@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GTI 副仪表</string>
+    <string name="close">关闭</string>
+    <string name="cancel">取消</string>
+
+    <!-- Navigation -->
+    <string name="tab_dashboard">仪表</string>
+    <string name="tab_metrics">数据</string>
+    <string name="tab_records">记录</string>
+    <string name="tab_settings">设置</string>
+    <string name="title_dashboard">副仪表</string>
+
+    <!-- Top bar -->
+    <string name="chip_demo">演示</string>
+    <string name="pill_live">实时</string>
+    <string name="pill_wait_vehicle">等车辆数据</string>
+    <string name="pill_recovering">重连中</string>
+    <string name="pill_searching">连接中</string>
+    <string name="pill_idle">未采集</string>
+    <string name="pill_issue">需要授权</string>
+
+    <!-- Notification -->
+    <string name="notify_channel">GTI 同步记录</string>
+    <string name="notify_title">GTI · 同步记录</string>
+    <string name="notify_text">ESP32 独立连接 OBD，手机接收仪表数据</string>
+
+    <!-- Status words, used by every screen -->
+    <string name="status_live">实时</string>
+    <string name="status_stale">已过期 · %1$s</string>
+    <string name="status_waiting">等待数据</string>
+    <string name="status_unsupported">车辆不支持</string>
+    <string name="status_suppressed">无响应，已暂停</string>
+    <string name="status_disabled">未采集</string>
+    <string name="support_observed">已观测到回包</string>
+    <string name="support_unknown">尚未验证</string>
+    <string name="support_confirmed">车辆支持位已确认</string>
+    <string name="support_unsupported">车辆报告不支持</string>
+    <string name="support_suppressed">连续无响应，ESP32 已暂停读取</string>
+    <string name="age_seconds">%1$d 秒前</string>
+    <string name="age_minutes">%1$d 分钟前</string>
+    <string name="age_hours">%1$d 小时前</string>
+    <string name="level_cold">未到工作温度，别拉高转</string>
+    <string name="level_temp_warn">温度偏高</string>
+    <string name="level_temp_alarm">温度过高</string>
+    <string name="level_volt_low">电压偏低</string>
+    <string name="level_volt_high">电压偏高</string>
+    <string name="level_low">偏低</string>
+    <string name="level_high">偏高</string>
+    <string name="level_alarm">超出范围</string>
+
+    <!-- Dashboard -->
+    <string name="gauge_desc">转速表</string>
+    <string name="gauge_desc_value">转速 %1$s，车速 %2$s</string>
+    <string name="tile_peak">本次最高 %1$s %2$s</string>
+    <string name="trend_title">近 60 秒</string>
+    <string-array name="dash_modes">
+        <item>转速表</item>
+        <item>三段式</item>
+        <item>增压</item>
+    </string-array>
+    <string name="boost_desc">增压 %1$s bar</string>
+    <string name="boost_sub">MAP %1$s kPa · BARO %2$s kPa</string>
+    <string name="legend_rpm">转速 %1$s</string>
+    <string name="legend_boost">增压 %1$s</string>
+    <string name="chart_now">现在</string>
+    <string name="dash_footer">数据由 ESP32 读取后转发，手机只接收和记录。增压 = 进气绝对压力 − 大气压力；燃油轨压不是增压。左右滑动表盘切换：转速表 / 三段式 / 增压。点任一数值看 2 分钟曲线。</string>
+    <string name="banner_demo">正在显示演示数据，不是本车读数。</string>
+    <string name="banner_demo_off">关闭演示</string>
+    <string name="banner_stopped">已结束采集。</string>
+    <string name="banner_vehicle_silent">仪表已连接，但车辆数据停更。ESP32 会自动恢复与 2S 的连接。</string>
+
+    <!-- Metrics -->
+    <string-array name="metric_groups">
+        <item>全部</item>
+        <item>发动机</item>
+        <item>进气</item>
+        <item>温度</item>
+        <item>燃油·电气</item>
+    </string-array>
+    <string name="metrics_summary">实时 %1$d / %2$d · 过期 %3$d · 不支持 %4$d · 未采集 %5$d</string>
+    <string name="detail_stats">本次最低 %1$s · 平均 %2$s · 最高 %3$s（%4$d 个样本）</string>
+    <string name="detail_info">支持情况：%1$s\n超过 %2$d 秒没有新数据就显示为过期，不会显示旧数字。\n%3$s</string>
+    <string name="detail_collected">已在采集方案中。</string>
+    <string name="detail_not_collected">未在采集方案中，可在「设置」打开。</string>
+
+    <!-- Records -->
+    <string name="rec_caption">本次采集</string>
+    <string name="rec_h_live">正在记录车况</string>
+    <string name="rec_d_live">数据保存在手机，异常也会留下日志。</string>
+    <string name="rec_h_wait_vehicle">已连仪表，等车辆数据</string>
+    <string name="rec_d_wait_vehicle">ESP32 正在连接 iCar Pro 2S 或等待 ECU 回应，无需操作。</string>
+    <string name="rec_h_recovering">正在自动恢复</string>
+    <string name="rec_d_recovering">原因：%1$s。会按 1 秒到 30 秒逐步重试，无需反复操作。</string>
+    <string name="rec_h_searching">正在寻找 GTI 仪表</string>
+    <string name="rec_d_searching">ESP32 独立连接 iCar Pro 2S；手机只连接 ESP32，不占用 OBD 的蓝牙。</string>
+    <string name="rec_h_idle">未在采集</string>
+    <string name="rec_h_stopped">已结束采集</string>
+    <string name="rec_d_idle">下次打开会自动开始，也可以点下方按钮马上开始。</string>
+    <string name="rec_h_issue">等待手机授权</string>
+    <string name="rec_h_demo">演示模式</string>
+    <string name="rec_d_demo">演示数据只用于预览界面，不写入任何记录。</string>
+    <string name="rec_saved">条车况</string>
+    <string name="rec_duration">时长</string>
+    <string name="rec_size">日志大小</string>
+    <string name="rec_reconnects">手机重连</string>
+    <string name="rec_timeouts">ESP32 超时</string>
+    <string name="rec_recoveries">ESP32 恢复</string>
+    <string name="rec_start">开始采集</string>
+    <string name="rec_retry">重试连接</string>
+    <string name="rec_fix">去处理</string>
+    <string name="rec_stop">结束采集</string>
+    <string name="rec_stop_title">结束本次采集？</string>
+    <string name="rec_stop_message">日志会完整保存。ESP32 仪表不受影响，会继续显示。</string>
+    <string name="rec_chain">链路</string>
+    <string-array name="chain_labels">
+        <item>手机</item>
+        <item>ESP32</item>
+        <item>iCar 2S</item>
+        <item>ECU</item>
+    </string-array>
+    <string-array name="board_states">
+        <item>已停止</item>
+        <item>连接 2S 中</item>
+        <item>等待 ECU</item>
+        <item>实时</item>
+        <item>恢复中</item>
+        <item>已暂停</item>
+        <item>需注意</item>
+    </string-array>
+    <string name="rec_link_detail">手机信号 %1$s · ESP32 状态 %2$s · 第 %3$s 次连接 2S</string>
+    <string name="rec_history">历史记录</string>
+    <string name="rec_refresh">刷新</string>
+    <string name="rec_export">导出 ZIP</string>
+    <string name="rec_raw_only">只有原始日志</string>
+    <string name="rec_no_sessions">还没有保存的记录。</string>
+    <string name="rec_events">诊断事件</string>
+    <string name="rec_no_events">暂无事件。</string>
+    <string name="rec_footer">记录只保存在手机。导出的 ZIP 可能含设备地址等信息，请按需分享。完整 OBD 原始通信在 ESP32 板端，通过 USB 导出。</string>
+    <string name="export_ok">ZIP 已导出，原始记录保留。</string>
+    <string name="export_failed">导出失败：%1$s；原始记录仍在。</string>
+    <string name="export_busy">正在导出，请稍候</string>
+    <string name="export_no_file">无法创建文件</string>
+
+    <!-- Settings -->
+    <string name="set_rate">刷新节奏</string>
+    <string name="set_rate_hint">ESP32 向车辆请求的总次数上限，由所有指标分享。转速、进气压力、节气门、车速优先；当前页面上的指标再优先。默认 4 次/秒；10 次/秒为实验档，待实车验证，适配器跟不上时会自动变慢。</string>
+    <string-array name="rates">
+        <item>1 次/秒</item>
+        <item>2 次/秒</item>
+        <item>4 次/秒</item>
+        <item>10 次/秒</item>
+    </string-array>
+    <string name="set_metrics">扩展指标</string>
+    <string name="set_metrics_hint">转速、车速、水温、机油温、进气压力、大气压力、进气温、节气门、电压、负荷这十项始终采集。</string>
+    <string name="set_all">全选</string>
+    <string name="set_none">全不选</string>
+    <string name="set_sync">保存并同步到仪表</string>
+    <string name="set_saved_sending">已保存，正在写入 ESP32，等待回读确认。</string>
+    <string name="set_saved_later">已保存在手机。连上仪表后会自动同步。</string>
+    <string name="sync_dirty">有未保存的修改</string>
+    <string name="sync_dirty_d">点下方按钮保存，并在连接时同步到仪表。</string>
+    <string name="sync_demo">演示模式</string>
+    <string name="sync_demo_d">演示时不会向仪表写入任何配置。</string>
+    <string name="sync_writing">正在写入 ESP32</string>
+    <string name="sync_writing_d">写入后会回读核对，一致才算生效。</string>
+    <string name="sync_rejected">仪表没有接受</string>
+    <string name="sync_rejected_d">回读不一致或被拒绝，仪表保留原方案。可以再试一次。</string>
+    <string name="sync_pending">待同步</string>
+    <string name="sync_pending_ready">方案已存在手机，可以点下方按钮同步。</string>
+    <string name="sync_pending_later">方案已存在手机，连上仪表后会自动同步。</string>
+    <string name="sync_ok">已与仪表一致</string>
+    <string name="sync_ok_d">ESP32 已保存这份方案，断电重启也会保留。</string>
+    <string name="sync_local">方案保存在手机</string>
+    <string name="sync_local_d">连上仪表后会读取它当前的方案并对比。</string>
+    <string name="sync_summary">采集 %1$d / %2$d 项 · 每秒最多请求 %3$d 次</string>
+    <string name="set_demo">演示模式</string>
+    <string name="set_demo_hint">用模拟的驾驶数据预览界面。所有页面会标注「演示」，不写入记录，不连接仪表。</string>
+    <string name="set_about">关于</string>
+    <string name="set_about_text">GTI 副仪表 %1$s\n只读：手机只向 ESP32 发送采集方案（刷新节奏和指标开关），不发送任何车辆命令；不清码、不写 ECU。</string>
+    <string name="set_perm">系统应用设置</string>
+
+    <!-- Issues -->
+    <string name="issue_permission">需要「附近设备」权限，才能自动连接仪表。</string>
+    <string name="issue_permission_action">去授权</string>
+    <string name="issue_bluetooth">手机蓝牙未开启。</string>
+    <string name="issue_bluetooth_action">开启蓝牙</string>
+    <string name="issue_no_ble">这台手机没有可用的低功耗蓝牙。</string>
+    <string name="issue_start">自动采集没有启动：%1$s</string>
+</resources>

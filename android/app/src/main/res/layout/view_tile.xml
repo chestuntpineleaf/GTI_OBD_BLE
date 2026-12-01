@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" style="@style/Card"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingTop="14dp" android:paddingBottom="12dp"
+    android:paddingStart="14dp" android:paddingEnd="14dp" android:focusable="true">
+    <TextView android:id="@+id/tile_label" style="@style/T.Caption" android:layout_width="wrap_content" android:layout_height="wrap_content" android:singleLine="true" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+        android:orientation="horizontal" android:gravity="bottom">
+        <TextView android:id="@+id/tile_value" style="@style/T.Value" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+        <TextView android:id="@+id/tile_unit" style="@style/T.Unit" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="4dp" android:layout_marginBottom="2dp" android:singleLine="true" />
+    </LinearLayout>
+    <cn.obd.recorder.ui.widget.SparklineView android:id="@+id/tile_spark" android:layout_width="match_parent" android:layout_height="28dp" android:layout_marginTop="8dp" />
+    <TextView android:id="@+id/tile_hint" style="@style/T.Muted" android:textSize="11sp" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="4dp" android:singleLine="true" android:ellipsize="end" />
+</LinearLayout>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="page_padding">16dp</dimen>
+    <dimen name="card_radius">20dp</dimen>
+    <dimen name="card_padding">16dp</dimen>
+    <dimen name="gap">10dp</dimen>
+    <dimen name="topbar_height">56dp</dimen>
+    <dimen name="nav_height">64dp</dimen>
+</resources>

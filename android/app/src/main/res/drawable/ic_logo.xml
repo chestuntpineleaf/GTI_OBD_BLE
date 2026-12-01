@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Line-drawn slanted GTI lettering, same geometry as Dashboard::logo in the firmware; not brand artwork. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="43dp" android:height="18dp" android:viewportWidth="172" android:viewportHeight="72">
+    <path android:strokeColor="@color/text" android:strokeWidth="11" android:strokeLineCap="butt" android:strokeLineJoin="miter"
+        android:pathData="M65,7 L20,7 L5,60 L52,60 L60,34 L39,34 M86,7 L143,7 M116,7 L102,60 M166,7 L152,60" />
+    <path android:fillColor="@color/accent" android:pathData="M14,66 L158,66 L157,72 L13,72 Z" />
+</vector>

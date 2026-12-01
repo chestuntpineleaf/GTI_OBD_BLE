@@ -4,9 +4,16 @@
 #include <cstring>
 namespace gti {
 static constexpr uint8_t PIDS[] = {0x0c, 0x0d, 0x05, 0x5c, 0x0b, 0x33, 0x0f, 0x11, 0x42, 0x04, 0x10,0x0e,6,7,0x23,0x3c,0x43,0x44,0x46,0x49,0x4a,0x45,0x4c,0x5e};
-// Scheduling targets only: single in-flight request and global 1 Hz ceiling win.
-static constexpr uint64_t PERIOD[] = {1500,  3000,  7000, 7000,  2000,
-                                      15000, 12000, 5000, 15000, 10000, 15000,15000,15000,15000,15000,20000,15000,15000,30000,15000,15000,15000,15000,15000};
+// Target re-read periods. One request is in flight at a time and requests are spaced by
+// config_.interval, so when the budget is short every metric slows down in proportion to 1/PERIOD.
+// Fast driving signals (RPM, MAP, throttle, speed) get the short periods; slow temperatures and
+// trims keep long ones. freshnessGuard() re-reads anything about to go stale before that happens.
+static constexpr uint64_t PERIOD[] = {250,   600,   6000, 6000,  300,
+                                      30000, 4000,  500,  10000, 1500, 3000,3000,5000,30000,3000,15000,3000,5000,40000,1500,10000,5000,5000,5000};
+// A metric on the visible page is scheduled as if its period were this many times shorter.
+static constexpr double FOCUS_BOOST = 3.0;
+// Re-read a metric once its last request is this fraction of its stale limit old.
+static constexpr double GUARD_FRACTION = 0.6;
 static constexpr uint64_t STALE[] = {7000,  8000,  20000, 20000, 7000,
                                      45000, 30000, 15000, 40000, 25000, 60000,60000,60000,60000,60000,60000,60000,60000,60000,60000,60000,60000,60000,60000};
 static int indexOf(uint8_t p) {
@@ -110,6 +117,7 @@ void Engine::linkUp(uint64_t now) {
   nextSend_ = now;
   lastSend_ = now >= 1000 ? now - 1000 : 0;
   due_.fill(now);
+  lastReq_.fill(now); // ages count from link-up, so never-read metrics are not starved
   pidFailures_.fill(0);
   capKnown_.fill(false);
   capTries_.fill(0);
@@ -246,18 +254,37 @@ void Engine::updateCapabilities() {
                                      : Support::Unsupported;
   }
 }
+bool Engine::schedulable(int i) const {
+  if(!elm_ && i>=10)return false;
+  if(elm_ && !(config_.mask & (1u<<i)))return false;
+  auto s = snap_.metrics[i].support;
+  return s == Support::Observed || s == Support::Confirmed;
+}
+double Engine::period(int i) const {
+  return (focus_.load(std::memory_order_relaxed) & (1u << i)) ? PERIOD[i] / FOCUS_BOOST : double(PERIOD[i]);
+}
 int Engine::chooseMetric() {
+  // 1) Freshness guard: the most overdue metric relative to its stale limit, so a short budget
+  //    cannot starve slow metrics into showing "--". Failure back-off (due_ in the future after
+  //    repeated timeouts) still wins over the guard.
   int best = -1;
   double score = -1;
   for (int i = 0; i < MetricCount; i++) {
-    if(!elm_ && i>=10)continue;
-    if(elm_ && !(config_.mask & (1u<<i)))continue;
-    auto s = snap_.metrics[i].support;
-    if (s != Support::Observed && s != Support::Confirmed)
+    if (!schedulable(i) || (pidFailures_[i] >= 3 && now_ < due_[i]))
       continue;
-    if (now_ < due_[i])
+    double age = double(now_ - lastReq_[i]) / STALE[i];
+    if (age >= GUARD_FRACTION && age > score) {
+      best = i;
+      score = age;
+    }
+  }
+  if (best >= 0)
+    return best;
+  // 2) Otherwise the most late metric relative to its (focus-adjusted) period.
+  for (int i = 0; i < MetricCount; i++) {
+    if (!schedulable(i) || now_ < due_[i])
       continue;
-    double late = double(now_ - due_[i]) / PERIOD[i];
+    double late = double(now_ - due_[i]) / period(i);
     if (late > score) {
       best = i;
       score = late;
@@ -265,6 +292,7 @@ int Engine::chooseMetric() {
   }
   return best;
 }
+void Engine::focus(uint32_t mask) { focus_.store(mask & ((1u << MetricCount) - 1), std::memory_order_relaxed); }
 void Engine::sendPid(uint8_t p) {
   uint8_t buf[32];
   uint8_t seq = sequence_++;
@@ -315,7 +343,8 @@ void Engine::tick(uint64_t now) {
   int i = chooseMetric();
   if (i < 0)
     return;
-  due_[i] = now + PERIOD[i];
+  due_[i] = now + uint64_t(period(i));
+  lastReq_[i] = now;
   lastDiscovery_++;
   sendPid(PIDS[i]);
 }
