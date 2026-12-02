@@ -48,7 +48,7 @@ void Dashboard::buildBoost() {
   lv_obj_set_style_line_width(bPeak_, 4, 0);
   lv_obj_set_style_line_color(bPeak_, color(WHITE), 0);
   lv_obj_add_flag(bPeak_, LV_OBJ_FLAG_HIDDEN);
-  logo(p, 184, 72, 0.60f, 8);
+  logo(p, 184, 72, 0.60f, 8, LOGO_DIAL);
   text(p, "B O O S T", 233, 114, &lv_font_montserrat_16, RED);
   // Big number in the RPM digit font. That font has only 0-9 and '-', so the decimal point is
   // a small square between an integer label and a fraction label, laid out by a flex row.

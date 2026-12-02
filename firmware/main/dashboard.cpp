@@ -4,7 +4,7 @@
 #include "dashboard_internal.hpp"
 using namespace dash_ui;
 
-void Dashboard::logo(lv_obj_t* p, int x, int y, float scale, int base) {
+void Dashboard::logo(lv_obj_t* p, int x, int y, float scale, int base, uint32_t c) {
   // Original line-drawn, slanted GTI lettering; no downloaded brand artwork.
   static const float pts[4][12] = {{65, 7, 20, 7, 5, 60, 52, 60, 60, 34, 39, 34},
                                    {86, 7, 143, 7},
@@ -19,7 +19,7 @@ void Dashboard::logo(lv_obj_t* p, int x, int y, float scale, int base) {
     lv_line_set_points(l, logoPoints_[base + i], lens[i]);
     lv_obj_set_pos(l, x, y);
     lv_obj_set_style_line_width(l, std::max(2, int(11 * scale)), 0);
-    lv_obj_set_style_line_color(l, color(LOGO), 0);
+    lv_obj_set_style_line_color(l, color(c), 0);
     lv_obj_set_style_line_rounded(l, false, 0);
   }
 }
@@ -28,7 +28,7 @@ void Dashboard::buildBoot() {
   boot_ = box(root_, 0, 0, 466, 466);
   logo_ = box(boot_, 128, 181, 212, 85);
   lv_obj_set_style_bg_opa(logo_, 0, 0);
-  logo(logo_, 0, 0, 1.22f, 4);
+  logo(logo_, 0, 0, 1.22f, 4, LOGO_BOOT);
   bootLine_ = box(boot_, 133, 275, 0, 3, RED);
   bootCaption_ = text(boot_, "G O L F   V I", 233, 299, &lv_font_montserrat_14, MUTED);
   text(boot_, demo_ ? "DESIGN PREVIEW  /  DEMO" : "DRIVER COMPANION", 233, 367,
@@ -39,7 +39,7 @@ void Dashboard::buildOuterRing() {
   // Thin full-ring status indicator painted just inside the glass rim on every page.
   outerRing_ = ring(root_, 233, 0, 360, 3, BG, 0);
   lv_arc_set_value(outerRing_, 1000);
-  lv_obj_set_style_arc_color(outerRing_, color(BLUE), LV_PART_INDICATOR);
+  lv_obj_set_style_arc_color(outerRing_, color(RED), LV_PART_INDICATOR);
   lv_obj_set_style_arc_opa(outerRing_, 0, LV_PART_INDICATOR);
   // Edge flash: full-screen transparent obj with a red border that pulses at rev-limit.
   edgeFlash_ = lv_obj_create(root_);
@@ -223,8 +223,9 @@ bool Dashboard::focusStale(const gti::Snapshot& s) const {
 
 // --- outer status ring --------------------------------------------------------
 void Dashboard::updateOuterRing(const gti::Snapshot& s, uint32_t bootMs) {
-  // Red (Attention), amber (focused metric stale), blue breathing (connecting), off (Live).
-  uint32_t rc = BLUE, opa = 0;
+  // Steady red (gave up, see SETUP), amber (focused metric stale), red breathing (connecting),
+  // off (Live and fresh).
+  uint32_t rc = RED, opa = 0;
   if (s.state == gti::State::Attention) { rc = RED; opa = 230; }
   else if (s.state == gti::State::Connecting || s.state == gti::State::WaitingECU ||
            s.state == gti::State::Recovering) {

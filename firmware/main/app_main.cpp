@@ -3,6 +3,7 @@
 #include "companion.hpp"
 #include "recorder.hpp"
 #include "dashboard.hpp"
+#include "sound.hpp"
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
 #include "nvs_flash.h"
@@ -13,6 +14,7 @@
 #include "esp_lv_adapter_input.h"
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <algorithm>
 #include <cmath>
@@ -145,24 +147,37 @@ static App app;
 static void retry() {
   command.store(1);
 }
-// Screen brightness from the SETUP page, kept in NVS (default 35 %, as before).
-static int savedBrightness() {
-  uint8_t v = 35;
+// SETUP page settings kept in NVS namespace "gti-ui": brightness (default 35 %, as before)
+// and speaker volume (default sound::DEFAULT_VOLUME, 0 = off).
+static uint8_t savedSetting(const char* key, uint8_t fallback) {
+  uint8_t v = fallback;
   nvs_handle_t h;
   if (nvs_open("gti-ui", NVS_READONLY, &h) == ESP_OK) {
-    nvs_get_u8(h, "bright", &v);
+    nvs_get_u8(h, key, &v);
     nvs_close(h);
   }
-  return std::clamp<int>(v, 10, 100);
+  return v;
 }
-static void applyBrightness(int percent) {
-  bsp_display_brightness_set(percent);
+static void saveSetting(const char* key, uint8_t v) {
   nvs_handle_t h;
   if (nvs_open("gti-ui", NVS_READWRITE, &h) == ESP_OK) {
-    nvs_set_u8(h, "bright", uint8_t(percent));
+    nvs_set_u8(h, key, v);
     nvs_commit(h);
     nvs_close(h);
   }
+}
+static int savedBrightness() { return std::clamp<int>(savedSetting("bright", 35), 10, 100); }
+static void applyBrightness(int percent) {
+  bsp_display_brightness_set(percent);
+  saveSetting("bright", uint8_t(percent));
+}
+static int savedVolume() {
+  return std::clamp<int>(savedSetting("vol", sound::DEFAULT_VOLUME), 0, 100);
+}
+static void applyVolume(int percent) {
+  sound::setVolume(percent);
+  saveSetting("vol", uint8_t(percent));
+  sound::beep();  // hear the new level; nothing plays at 0
 }
 static void worker(void*) {
   if (!ble.init(app)) {
@@ -231,6 +246,7 @@ static void uiTimer(lv_timer_t*) {
   const bool demo = displayDemo.load();
   dashboard.setDemo(demo);
   dashboard.setPhoneLinked(companion::phoneConnected());
+  dashboard.setVolume(sound::volume(), applyVolume);  // follows a USB "vol N" too
   int page = requestedPage.exchange(-1);
   if (page >= 0) dashboard.page(page);
   unsigned clicks = buttonClicks.exchange(0);
@@ -276,8 +292,18 @@ static void console(void*) {
       else if (!strcmp(line, "demo off")) { displayDemo.store(false); puts("DISPLAY DEMO OFF"); }
       else if (strlen(line) == 6 && !strncmp(line, "page ", 5) && line[5] >= '0' && line[5] < '0' + Dashboard::PAGE_COUNT)
         requestedPage.store(line[5] - '0');
+      else if (!strcmp(line, "chime")) { sound::chime(); printf("GTI_SOUND chime requested volume=%d\n", sound::volume()); }
+      else if (!strcmp(line, "beep")) { sound::beep(); printf("GTI_SOUND beep requested volume=%d\n", sound::volume()); }
+      else if (!strncmp(line, "vol ", 4) && line[4] >= '0' && line[4] <= '9') {
+        // Volume test from USB: "vol 30" sets, saves and plays the chime (SETUP follows it).
+        const int v = std::clamp(atoi(line + 4), 0, 100);
+        sound::setVolume(v);
+        saveSetting("vol", uint8_t(v));
+        sound::chime();
+        printf("GTI_SOUND volume=%d saved%s\n", v, v ? "" : " (off)");
+      }
       else
-        puts("GTI commands: reconnect | logs | demo on/off | page 0..4");
+        puts("GTI commands: reconnect | logs | demo on/off | page 0..5 | chime | beep | vol 0..100");
     } else {
       clearerr(stdin);
       vTaskDelay(pdMS_TO_TICKS(100));
@@ -302,10 +328,13 @@ extern "C" void app_main() {
   }
   const int brightness = savedBrightness();
   bsp_display_brightness_set(brightness);
+  const int volume = savedVolume();
+  sound::setVolume(volume);
   if (bsp_display_lock(5000) == ESP_OK) {
     displayStarted = nowMs();
     dashboard.create(false, retry);
     dashboard.setBrightness(brightness, applyBrightness);
+    dashboard.setVolume(volume, applyVolume);
     auto* touch = bsp_display_get_input_dev();
     // Read CST9217 on a separate task: a heavy AMOLED frame must not lose swipe start points.
     touchReads = xQueueCreate(1, sizeof(esp_lcd_touch_handle_t));
@@ -330,4 +359,6 @@ extern "C" void app_main() {
     recorder.event("display_lock_failed", 0, 0, true);
   xTaskCreate(console, "gti_console", 4096, nullptr, 1, nullptr);
   xTaskCreate(buttonWorker, "gti_button", 2048, nullptr, 2, nullptr);
+  // Boot chime on its own task, once the screen is up; an audio failure only logs a line.
+  sound::start(volume, true);
 }

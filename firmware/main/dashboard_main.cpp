@@ -55,7 +55,7 @@ static void drawTach(lv_obj_t* p, lv_obj_t*& arc_out, lv_obj_t*& ring_out,
 void Dashboard::buildRpm() {
   auto* p = pages_[RPM];
   drawTach(p, mainArc_, shiftRing_, ticks_);
-  logo(p, 184, 81, 0.60f, 0);
+  logo(p, 184, 81, 0.60f, 0, LOGO_DIAL);
   rpmNum_ = text(p, "--", 233, 147, &gti_digits_84);
   text(p, "R P M", 233, 236, &lv_font_montserrat_16, MUTED);
   speedNum_ = text(p, "--", 233, 256, &lv_font_montserrat_40);

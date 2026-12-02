@@ -7,7 +7,7 @@
 //   QUAD  oil / coolant / intake / boost in four cells + battery voltage
 //   ARCS  three arc segments: throttle / pedal / engine load
 //   TPMS  four tyres around a top-view car (needs external BLE sensors)
-//   SETUP link chain + state, RECONNECT, screen brightness, version
+//   SETUP small GTI mark, link chain + state, RECONNECT, brightness, volume, version
 // Data pages carry no status text; the outer ring shows link state, SETUP explains it.
 class Dashboard {
 public:
@@ -18,6 +18,8 @@ public:
   void setDemo(bool enabled);
   // Brightness in percent (10..100); fn applies and saves it. Called once at start.
   void setBrightness(int percent, void (*fn)(int));
+  // Speaker volume in percent (0 = off, steps of 10); fn saves it and plays a beep.
+  void setVolume(int percent, void (*fn)(int));
   void setPhoneLinked(bool linked) { phoneLinked_ = linked; }
   void attachInput(lv_indev_t* input);
   void page(int);
@@ -37,7 +39,7 @@ private:
   lv_obj_t *root_ = nullptr, *pages_[PAGE_COUNT]{}, *dots_[PAGE_COUNT]{};
   lv_obj_t *outerRing_ = nullptr, *edgeFlash_ = nullptr, *demoBadge_ = nullptr;
   lv_obj_t *boot_ = nullptr, *logo_ = nullptr, *bootLine_ = nullptr, *bootCaption_ = nullptr;
-  lv_point_precise_t logoPoints_[12][6]{};
+  lv_point_precise_t logoPoints_[16][6]{};  // 4 lines each: RPM 0, boot 4, BOOST 8, SETUP 12
   int page_ = 0;
   bool bootDone_ = false, demo_ = false;
   gti::State lastState_ = gti::State::Stopped;
@@ -74,10 +76,12 @@ private:
   lv_point_precise_t carPts_[8][2]{};
 
   // ---- SETUP ----
-  lv_obj_t *setState_ = nullptr, *setDiag_ = nullptr, *brightLbl_ = nullptr;
+  lv_obj_t *setState_ = nullptr, *setDiag_ = nullptr, *brightLbl_ = nullptr, *volLbl_ = nullptr;
   lv_obj_t *chainDot_[4]{}, *chainLbl_[4]{}, *chainLink_[3]{};
   int brightness_ = 35;
   void (*brightFn_)(int) = nullptr;
+  int volume_ = 50;
+  void (*volFn_)(int) = nullptr;
   bool phoneLinked_ = false;
 
   // ---- global state ----
@@ -93,7 +97,7 @@ private:
   int pageDir_ = 0;               // -1 new page from right, +1 from left
 
   // ---- helpers ----
-  void logo(lv_obj_t*, int, int, float, int);
+  void logo(lv_obj_t*, int, int, float, int, uint32_t color);
   void trackBoost(const gti::Snapshot&, uint32_t bootMs);
   void buildRpm();
   void buildBoost();
@@ -122,5 +126,6 @@ private:
   bool touchDown_ = false;
   static void retryCb(lv_event_t*);
   static void brightCb(lv_event_t*);
+  static void volCb(lv_event_t*);
   static void peakLongCb(lv_event_t*);
 };

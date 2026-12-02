@@ -7,7 +7,7 @@
 #include <cstring>
 LV_FONT_DECLARE(gti_digits_84);
 #ifndef GTI_FW_VERSION
-#define GTI_FW_VERSION "0.3.1"
+#define GTI_FW_VERSION "0.3.2"
 #endif
 
 namespace dash_ui {
@@ -21,13 +21,14 @@ inline constexpr uint32_t LINE  = 0x22272d;
 inline constexpr uint32_t RED   = 0xf33449;
 inline constexpr uint32_t AMBER = 0xf2a63b;
 inline constexpr uint32_t COLD  = 0x5fb8c7;
-inline constexpr uint32_t BLUE  = 0x3a7bd5;
 inline constexpr double PI = 3.141592653589793;
-// GTI lettering colour. Preview builds can override it to compare (-DGTI_LOGO_COLOR=0x...).
+// GTI lettering: red on the dial pages, white on the boot screen (where it sits on a red line).
+// Preview builds can override the dial colour to compare (-DGTI_LOGO_COLOR=0x...).
 #ifndef GTI_LOGO_COLOR
-#define GTI_LOGO_COLOR 0xf4f5f5
+#define GTI_LOGO_COLOR 0xf33449
 #endif
-inline constexpr uint32_t LOGO = GTI_LOGO_COLOR;
+inline constexpr uint32_t LOGO_DIAL = GTI_LOGO_COLOR;
+inline constexpr uint32_t LOGO_BOOT = 0xf4f5f5;
 
 // Thermal thresholds per channel {coolant, oil, intake}: {cold_up, warn_up, alarm_up}.
 // Hysteresis of 2 C applied in Dashboard::thermalLevel when a value falls through a boundary.
