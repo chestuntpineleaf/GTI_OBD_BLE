@@ -50,6 +50,7 @@ public final class SettingsScreen extends Screen {
         demo.setChecked(Plan.demo(host));
         demo.setOnCheckedChangeListener((b, on) -> host.setDemo(on));
         ((TextView) find(R.id.set_about)).setText(host.getString(R.string.set_about_text, MainActivity.version(host)));
+        find(R.id.set_field).setOnClickListener(v -> host.startActivity(new Intent(host, cn.obd.recorder.FieldActivity.class)));
         find(R.id.set_perm).setOnClickListener(v -> host.startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:" + host.getPackageName()))));
     }

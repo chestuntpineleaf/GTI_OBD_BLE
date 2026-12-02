@@ -177,7 +177,10 @@
     <string name="set_demo">演示模式</string>
     <string name="set_demo_hint">用模拟的驾驶数据预览界面。所有页面会标注「演示」，不写入记录，不连接仪表。</string>
     <string name="set_about">关于</string>
-    <string name="set_about_text">GTI 副仪表 %1$s\n只读：手机只向 ESP32 发送采集方案（刷新节奏和指标开关），不发送任何车辆命令；不清码、不写 ECU。</string>
+    <string name="set_about_text">GTI 副仪表 %1$s\n只读：平时手机只向 ESP32 发送采集方案（刷新节奏和指标开关）。「车上采集」时手机直连 2S，只发初始化和 Mode 01 读数命令；不清码、不写 ECU。</string>
+    <string name="set_field">车上采集 · 直连 iCar 2S</string>
+    <string name="set_field_hint">手机替微雪直接连 2S：查蓝牙名字和服务、初始化命令、车支持哪些数据、一问一答多快，判断微雪能不能做；还能记录开车时的数据。测之前先拔掉微雪电源。</string>
+    <string name="set_field_open">打开车上采集</string>
     <string name="set_perm">系统应用设置</string>
 
     <!-- Issues -->
