@@ -2,7 +2,7 @@
 # Host preview harness build — clang/clang++, no package install, no cmake.
 # Usage: ./build.sh [after|before]
 #   after  (default): link firmware/main/dashboard.{cpp,hpp} (current tree)
-#   before          : link the dashboard from git commit $BEFORE_REF (default d5700fd, the original)
+#   before          : link the dashboard (and its preview driver) from git commit $BEFORE_REF
 #
 # Output lives in $FW_WORK (default: firmware/build-preview, git-ignored; LVGL v9.5.0 is cloned there on first run)
 #   $FW_WORK/preview/preview_<mode>            compiled binary
@@ -20,10 +20,17 @@ if [[ ! -f "$LVGL/lvgl.h" ]]; then
 fi
 
 if [[ "$MODE" == "before" ]]; then
-  mkdir -p "$FW_WORK/before_src"
-  for f in dashboard.cpp dashboard.hpp; do
-    git -C "$FW" show "${BEFORE_REF:-d5700fd}:firmware/main/$f" > "$FW_WORK/before_src/$f"
+  REF="${BEFORE_REF:-d5700fd}"
+  rm -rf "$FW_WORK/before_src"; mkdir -p "$FW_WORK/before_src"
+  for f in $(git -C "$FW/.." ls-tree --name-only "$REF" firmware/main/ | grep '/dashboard'); do
+    git -C "$FW/.." show "$REF:$f" > "$FW_WORK/before_src/$(basename "$f")"
   done
+  # The preview driver must match that version's page list.
+  git -C "$FW/.." show "$REF:firmware/tools/preview/preview_main.cpp" > "$FW_WORK/before_src/preview_main.cpp" 2>/dev/null \
+    || rm -f "$FW_WORK/before_src/preview_main.cpp"
+  # Its relative include would otherwise resolve to the current header through -I$HERE.
+  [[ -f "$FW_WORK/before_src/preview_main.cpp" ]] && \
+    sed -i.bak 's#"../../main/dashboard.hpp"#"dashboard.hpp"#' "$FW_WORK/before_src/preview_main.cpp"
   DASH_SRC="$FW_WORK/before_src/dashboard.cpp"
   DASH_INC="-I$FW_WORK/before_src -I$FW/core"
 else
@@ -90,8 +97,8 @@ echo "[2/3] compiling dashboard + core + font + preview_main"
 # Round-2 split: compile the per-page sidecars when they exist in the chosen tree.
 DASH_DIR="$(dirname "$DASH_SRC")"
 DASH_EXTRA_OBJS=()
-for side in dashboard_main dashboard_pages dashboard_trend dashboard_info; do
-  src="$DASH_DIR/$side.cpp"
+for src in "$DASH_DIR"/dashboard_*.cpp; do
+  side="$(basename "$src" .cpp)"
   if [[ -f "$src" ]]; then
     "$CXX" "${CXXFLAGS[@]}" -c "$src" -o "$OBJDIR/$side.o"
     DASH_EXTRA_OBJS+=("$OBJDIR/$side.o")
@@ -101,7 +108,9 @@ done
 "$CXX" "${CXXFLAGS[@]}" -c "$FW/core/protocol.cpp" -o "$OBJDIR/protocol.o"
 "$CXX" "${CXXFLAGS[@]}" -c "$FW/core/elm.cpp"      -o "$OBJDIR/elm.o"
 "$CC"  "${CFLAGS[@]}"   -c "$FW/main/fonts/gti_digits_84.c" -o "$OBJDIR/gti_digits_84.o"
-"$CXX" "${CXXFLAGS[@]}" -c "$HERE/preview_main.cpp" -o "$OBJDIR/preview_main.o"
+PREVIEW_SRC="$HERE/preview_main.cpp"
+[[ "$MODE" == "before" && -f "$FW_WORK/before_src/preview_main.cpp" ]] && PREVIEW_SRC="$FW_WORK/before_src/preview_main.cpp"
+"$CXX" "${CXXFLAGS[@]}" -c "$PREVIEW_SRC" -o "$OBJDIR/preview_main.o"
 
 echo "[3/3] linking preview_$MODE"
 "$CXX" "${CXXFLAGS[@]}" -o "$OUT/preview_$MODE" \

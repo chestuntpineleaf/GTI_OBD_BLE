@@ -6,6 +6,11 @@
 #include "esp_partition.h"
 #include "esp_heap_caps.h"
 #include "freertos/idf_additions.h"
+#include "nvs.h"
+#include "trip_log.hpp"
+#include <dirent.h>
+#include <sys/stat.h>
+#include <vector>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -16,6 +21,11 @@ static uint64_t ms() {
 }
 bool Recorder::init() {
   boot_ = esp_random();
+  nvs_handle_t h;
+  if (nvs_open("gti-trip", NVS_READONLY, &h) == ESP_OK) {
+    nvs_get_u32(h, "last_day", &lastDay_);
+    nvs_close(h);
+  }
   // Log rows need no DMA access. Keep the 64 KiB queue off the scarce internal heap.
   queue_ = xQueueCreateWithCaps(64, sizeof(Row), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!queue_)
@@ -70,6 +80,56 @@ void Recorder::snapshot(const gti::Snapshot& s) {
   snprintf(r.text + n, sizeof(r.text) - n, "]}");
   push(r);
 }
+void Recorder::trip(const gti::Snapshot& s, bool phone, bool haveTime, int64_t unixMs, int tz) {
+  if (phone) { tripSkippedPhone_++; return; }   // the phone is saving this second
+  bool any = false;
+  for (auto m : gti::trip::FIELDS) any |= s.metrics[m].valid;
+  if (s.state != gti::State::Live || !any) return;
+  uint32_t day = lastDay_, time = uint32_t(s.now / 1000) | gti::trip::UPTIME_FLAG;
+  if (haveTime) {
+    day = gti::trip::dayOf(unixMs, tz);
+    time = gti::trip::secondOfDay(unixMs, tz);
+    if (day != lastDay_ && day != gti::trip::UNKNOWN_DAY) {
+      lastDay_ = day;
+      nvs_handle_t h;
+      if (nvs_open("gti-trip", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u32(h, "last_day", day);
+        nvs_commit(h);
+        nvs_close(h);
+      }
+    }
+  }
+  Row r{};
+  r.trip = true;
+  gti::trip::put32(reinterpret_cast<uint8_t*>(r.text), day);
+  gti::trip::put16(reinterpret_cast<uint8_t*>(r.text) + 4, uint16_t(int16_t(haveTime ? tz : 0)));
+  gti::trip::encode(s, time, reinterpret_cast<uint8_t*>(r.text) + 8);
+  push(r);
+}
+
+// ---- trip files: /logs/dNNNNN.bin, one per local calendar day ---------------------------
+static std::vector<gti::trip::File> tripFiles() {
+  std::vector<gti::trip::File> out;
+  DIR* d = opendir("/logs");
+  if (!d) return out;
+  while (dirent* e = readdir(d)) {
+    unsigned day = 0;
+    char tail[8] = {};
+    if (sscanf(e->d_name, "d%u.%3s", &day, tail) != 2 || strcmp(tail, "bin")) continue;
+    char path[300];
+    snprintf(path, sizeof(path), "/logs/%s", e->d_name);
+    struct stat st{};
+    if (stat(path, &st) == 0) out.push_back({day, uint64_t(st.st_size)});
+  }
+  closedir(d);
+  return out;
+}
+static void tripPath(uint32_t day, char* out, size_t n) { snprintf(out, n, "/logs/d%05lu.bin", (unsigned long)day); }
+static bool lowFlash() {
+  size_t total = 0, used = 0;
+  return esp_spiffs_info("logs", &total, &used) == ESP_OK && total - used < 256 * 1024;
+}
+
 void Recorder::run(void* p) {
   static_cast<Recorder*>(p)->worker();
 }
@@ -98,6 +158,23 @@ static void rotate() {
   rename("/logs/session-1.jsonl", "/logs/session-2.jsonl");
   rename("/logs/session-0.jsonl", "/logs/session-1.jsonl");
 }
+static void exportTrip(const char* name) {
+  char path[64];
+  snprintf(path, sizeof(path), "/logs/%s", name);
+  FILE* f = fopen(path, "rb");
+  if (!f) return;
+  printf("GTI_TRIP_BEGIN %s\n", name);
+  uint8_t buf[64];
+  size_t n;
+  while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+    fputs("GTI_TRIP ", stdout);
+    for (size_t i = 0; i < n; i++) printf("%02x", buf[i]);
+    fputc('\n', stdout);
+    vTaskDelay(1);
+  }
+  fclose(f);
+  printf("GTI_TRIP_END %s\n", name);
+}
 static void exportFile(const char* name) {
   char path[80], buf[1152];
   snprintf(path, sizeof(path), "/logs/%s", name);
@@ -117,7 +194,7 @@ void Recorder::worker() {
   esp_vfs_spiffs_conf_t cfg{};
   cfg.base_path = "/logs";
   cfg.partition_label = "logs";
-  cfg.max_files = 5;
+  cfg.max_files = 6;
   cfg.format_if_mount_failed = false;
   esp_err_t mounted = esp_vfs_spiffs_register(&cfg);
   if (mounted != ESP_OK) {
@@ -137,11 +214,76 @@ void Recorder::worker() {
   auto* ring = static_cast<Row*>(calloc(RING, sizeof(Row)));
   size_t count = 0, head = 0;
   uint64_t faultUntil = 0, flushed = ms();
+  // Trip file state.
+  FILE* tripFile = nullptr;
+  uint32_t tripDay = 0xffffffff, stoppedDay = 0xffffffff;
+  uint64_t tripChecked = 0, tripFlushed = 0;
+  auto closeTrip = [&]() { if (tripFile) { fclose(tripFile); tripFile = nullptr; } tripDay = 0xffffffff; };
+  // Apply the 3-day / budget rule; returns false when today must stop recording.
+  auto enforce = [&](uint32_t today) {
+    auto files = tripFiles();
+    auto plan = gti::trip::retention(files, today);
+    for (uint32_t d : plan.remove) {
+      char path[64];
+      tripPath(d, path, sizeof(path));
+      remove(path);
+      event("trip_day_removed", d);
+    }
+    // Free-space backstop for the debug logs sharing the partition.
+    if (!plan.stop && lowFlash()) {
+      std::vector<uint32_t> older;
+      for (const auto& f : files)
+        if (f.day != today && std::find(plan.remove.begin(), plan.remove.end(), f.day) == plan.remove.end())
+          older.push_back(f.day);
+      std::sort(older.begin(), older.end());
+      if (!older.empty()) {
+        char path[64];
+        tripPath(older.front(), path, sizeof(path));
+        remove(path);
+        event("trip_day_removed_low_flash", older.front());
+      } else plan.stop = true;
+    }
+    return !plan.stop;
+  };
   event(disk ? "log_flash_ready" : "log_usb_only", mounted);
   event("boot_v0_1_0", esp_reset_reason());
   while (true) {
     Row r{};
-    if (xQueueReceive(queue_, &r, pdMS_TO_TICKS(200)) == pdTRUE) {
+    if (xQueueReceive(queue_, &r, pdMS_TO_TICKS(200)) == pdTRUE && r.trip) {
+      const auto* b = reinterpret_cast<const uint8_t*>(r.text);
+      const uint32_t day = gti::trip::get32(b);
+      if (!disk || day == stoppedDay) continue;
+      if (day != tripDay) {
+        closeTrip();
+        if (!enforce(day)) { stoppedDay = day; event("trip_storage_full", day, 0, true); continue; }
+        char path[64];
+        tripPath(day, path, sizeof(path));
+        tripFile = fopen(path, "ab");
+        if (!tripFile) { stoppedDay = day; event("trip_open_failed", day, 0, true); continue; }
+        fseek(tripFile, 0, SEEK_END);
+        if (ftell(tripFile) == 0) {
+          uint8_t hdr[gti::trip::HEADER];
+          gti::trip::encodeHeader(day, int16_t(gti::trip::get16(b + 4)), hdr);
+          fwrite(hdr, 1, sizeof(hdr), tripFile);
+        }
+        tripDay = day;
+        tripChecked = ms();
+        event("trip_day_open", day);
+      }
+      if (fwrite(b + 8, 1, gti::trip::RECORD, tripFile) != gti::trip::RECORD) {
+        closeTrip();
+        stoppedDay = day;
+        event("trip_write_error", day, 0, true);
+      }
+      tripRows_++;
+      if (tripFile && ms() - tripChecked >= 60000) {   // the day file grows: re-check the budget
+        tripChecked = ms();
+        if (!enforce(day)) { closeTrip(); stoppedDay = day; event("trip_storage_full", day, 0, true); }
+      }
+      if (tripFile && ms() - tripFlushed >= 10000) { fflush(tripFile); tripFlushed = ms(); }
+      continue;
+    }
+    if (r.text[0]) {
       if (file && ftell(file) > 192 * 1024) {
         fclose(file);
         rotate();
@@ -187,10 +329,17 @@ void Recorder::worker() {
         fflush(file);
       if (fault)
         fflush(fault);
+      if (tripFile)
+        fflush(tripFile);
       // Callers pause acquisition first. BLE event handling remains on another task.
       for (const char* n : {"session-3.jsonl", "session-2.jsonl", "session-1.jsonl",
                             "session-0.jsonl", "fault-previous.jsonl", "fault-latest.jsonl"})
         exportFile(n);
+      for (const auto& f : tripFiles()) {
+        char name[24];
+        snprintf(name, sizeof(name), "d%05lu.bin", (unsigned long)f.day);
+        exportTrip(name);
+      }
       puts("GTI_EXPORT_DONE");
     }
   }

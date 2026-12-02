@@ -178,6 +178,11 @@ static void worker(void*) {
     portEXIT_CRITICAL(&snapshotMux);
     if (now - lastLog >= 1000) {
       recorder.snapshot(s);
+      // Trip data on the board only while the phone is away; the phone saves it otherwise.
+      int64_t wall = 0;
+      int tz = 0;
+      const bool haveTime = companion::wallClock(now, wall, tz);
+      recorder.trip(s, companion::phoneConnected(), haveTime, wall, tz);
       lastLog = now;
     }
     if (now - lastHealth >= 30000) {
@@ -226,6 +231,11 @@ static void uiTimer(lv_timer_t*) {
       s.metrics[i] = {values[i], s.now, true, gti::Support::Observed};
     s.boost = {(values[gti::MAP] - values[gti::Baro]) / 100.0,
                s.now, true, gti::Support::Observed};
+    s.metrics[gti::PedalD] = {15 + 70 * wave, s.now, true, gti::Support::Observed};
+    // Tyres are demo values too (no TPMS sensor is paired yet).
+    s.tyreSensors = true;
+    const double tyre[4] = {2.4, 2.3, 2.4, 2.35};
+    for (int i = 0; i < 4; i++) s.tyres[i] = {tyre[i] * 100, 28 + 4 * wave, s.now, true};
   }
   // Milliseconds since the display started. Not clamped: the boot animation stops by itself at 2 s,
   // and easing, pulses, peak fade and page slides need a clock that keeps running.
@@ -244,10 +254,10 @@ static void console(void*) {
         command.store(2);
       else if (!strcmp(line, "demo on")) { displayDemo.store(true); puts("DISPLAY DEMO ON (not recorded or transmitted)"); }
       else if (!strcmp(line, "demo off")) { displayDemo.store(false); puts("DISPLAY DEMO OFF"); }
-      else if (strlen(line) == 6 && !strncmp(line, "page ", 5) && line[5] >= '0' && line[5] <= '6')
+      else if (strlen(line) == 6 && !strncmp(line, "page ", 5) && line[5] >= '0' && line[5] < '0' + Dashboard::PAGE_COUNT)
         requestedPage.store(line[5] - '0');
       else
-        puts("GTI commands: reconnect | logs | demo on/off | page 0..6");
+        puts("GTI commands: reconnect | logs | demo on/off | page 0..4");
     } else {
       clearerr(stdin);
       vTaskDelay(pdMS_TO_TICKS(100));
