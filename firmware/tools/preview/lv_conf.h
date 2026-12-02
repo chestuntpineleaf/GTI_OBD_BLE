@@ -94,7 +94,7 @@
 #define LV_USE_CHART 1
 #define LV_USE_CHECKBOX 0
 #define LV_USE_DROPDOWN 0
-#define LV_USE_IMAGE 0
+#define LV_USE_IMAGE 1   /* SETUP page pixel-art car; on in the device sdkconfig too */
 #define LV_USE_IMAGEBUTTON 0
 #define LV_USE_ANIMIMG 0
 #define LV_USE_KEYBOARD 0

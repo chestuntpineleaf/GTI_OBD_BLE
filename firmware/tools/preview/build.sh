@@ -88,7 +88,8 @@ LV_SRCS=$(find "$LVGL/src" -name '*.c' \
 for f in $LV_SRCS; do
   o="$OBJDIR/$(echo "$f" | sed 's#/#_#g').o"
   echo "$o" >> "$OBJDIR/.manifest"
-  if [[ ! -f "$o" || "$f" -nt "$o" ]]; then
+  # Rebuild on a newer source or a changed lv_conf.h (it switches widgets on and off).
+  if [[ ! -f "$o" || "$f" -nt "$o" || "$HERE/lv_conf.h" -nt "$o" ]]; then
     "$CC" "${CFLAGS[@]}" -c "$f" -o "$o"
   fi
 done

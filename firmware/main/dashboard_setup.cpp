@@ -1,4 +1,4 @@
-// Page SETUP: small GTI mark, where the link stands (PHONE - ESP32 - 2S - ECU), RECONNECT,
+// Page SETUP: pixel-art white Golf, where the link stands (PHONE - ESP32 - 2S - ECU), RECONNECT,
 // screen brightness, speaker volume (0 = off), firmware version.
 // Data pages show no status text; this page explains what the outer ring colour means.
 #include "dashboard_internal.hpp"
@@ -39,13 +39,78 @@ int stepOf(lv_event_t* e) {
   return int(reinterpret_cast<intptr_t>(
       lv_obj_get_user_data(static_cast<lv_obj_t*>(lv_event_get_current_target(e)))));
 }
+
+// ---- pixel-art car ---------------------------------------------------------------------
+// White Golf 6 GTI, side view, nose to the right: red tail light, red grille stripe and red
+// brake calipers. One character per art pixel; '.' is transparent. Drawn 4x, so 176 x 60 px.
+constexpr int CAR_W = 44, CAR_H = 15, CAR_SCALE = 4;
+constexpr char CAR[CAR_H][CAR_W + 1] = {  // a row longer than CAR_W does not compile
+    "...WWWWWWWWWWWWWWWWWWWWWW...................",
+    "..WWWWWWWWGGGgGGGGKGGGgGGGW.................",
+    ".WWWWWWWWWGGgGGGGGKGGgGGGGGW................",
+    ".WWWWWWWWWGgGGGGGGKGgGGGGGGGWW..............",
+    ".WWWWWWWWWWGGGGGGGKgGGGGGGGGGWWW............",
+    "RRRWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW......",
+    "RRWWWWWWWWWWWWWWWWwWWWWWWWWWWWwWWWWWWWWWLLL.",
+    "WWWWWW.....WWWWWWWwWwwWWWWWWWWwWW.....WWWLLR",
+    "WWWWW..TTT..WWWWWWwWWWWWWWWWWWwW..TTT..WWWWS",
+    "WWWWW.TMMMT.WWWWWWwWWWWWWWWWWWwW.TMMMT.WWWWS",
+    "WWWWWTMRHHMTWWWWWWwWWWWWWWWWWWwWTMRHHMTWWWWS",
+    "WWWWWTMHMHMTWWWWWWwWWWWWWWWWWWwWTMHMHMTWWWWS",
+    "wwwwwTMHHHMTwwwwwwwwwwwwwwwwwwwwTMHHHMTwwwwS",
+    ".MMSS.TMMMT.SSSSSSSSSSSSSSSSSSSS.TMMMT.SSSS.",
+    ".......TTT........................TTT.......",
+};
+uint32_t carInk(char c) {
+  switch (c) {
+  case 'W': return WHITE;     // body
+  case 'w': return 0xb9bfc5;  // body shade, door gaps
+  case 'G': return 0x26313c;  // glass
+  case 'g': return 0x5a6e80;  // glass reflection
+  case 'K': return 0x0e1013;  // window divider
+  case 'R': return RED;       // tail light, grille stripe, calipers
+  case 'L': return 0xfff1c8;  // headlight
+  case 'S': return 0x5c6269;  // grille, side skirt
+  case 'T': return 0x30343a;  // tyre
+  case 'M': return 0xa9b0b7;  // rim, exhaust tip
+  case 'H': return 0x1b1e23;  // rim openings
+  default:  return 0;
+  }
+}
+// Built once into an ARGB8888 buffer (about 41 KB; large allocations go to PSRAM).
+const lv_image_dsc_t* carImage() {
+  static lv_image_dsc_t dsc{};
+  if (dsc.data) return &dsc;
+  constexpr int W = CAR_W * CAR_SCALE, H = CAR_H * CAR_SCALE;
+  auto* px = static_cast<lv_color32_t*>(lv_malloc(W * H * sizeof(lv_color32_t)));
+  if (!px) return nullptr;
+  for (int y = 0; y < H; y++)
+    for (int x = 0; x < W; x++) {
+      const char c = CAR[y / CAR_SCALE][x / CAR_SCALE];
+      const uint32_t rgb = carInk(c);
+      px[y * W + x] = lv_color32_make(uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb),
+                                      c == '.' ? 0 : 255);
+    }
+  dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+  dsc.header.cf = LV_COLOR_FORMAT_ARGB8888;
+  dsc.header.w = W;
+  dsc.header.h = H;
+  dsc.header.stride = W * sizeof(lv_color32_t);
+  dsc.data_size = W * H * sizeof(lv_color32_t);
+  dsc.data = reinterpret_cast<const uint8_t*>(px);
+  return &dsc;
+}
 }
 
 void Dashboard::buildSetup() {
   auto* p = pages_[SETUP];
-  // Small red GTI lettering centred at the top, the same mark as the dial pages.
-  logo(p, 195, 40, 0.45f, 12, LOGO_DIAL);
-  text(p, "S E T U P", 233, 74, &lv_font_montserrat_14, MUTED);
+  // Pixel-art white Golf centred at the top; it marks the page, so no title text.
+  if (const lv_image_dsc_t* car = carImage()) {
+    auto* img = lv_image_create(p);
+    lv_image_set_src(img, car);
+    lv_obj_set_pos(img, 233 - CAR_W * CAR_SCALE / 2, 28);
+    lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
+  }
   setState_ = text(p, "SEARCHING OBD", 233, 96, &lv_font_montserrat_24, AMBER);
   const char* legs[4] = {"PHONE", "ESP32", "2S", "ECU"};
   for (int i = 0; i < 4; i++) {

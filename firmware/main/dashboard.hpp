@@ -7,7 +7,7 @@
 //   QUAD  oil / coolant / intake / boost in four cells + battery voltage
 //   ARCS  three arc segments: throttle / pedal / engine load
 //   TPMS  four tyres around a top-view car (needs external BLE sensors)
-//   SETUP small GTI mark, link chain + state, RECONNECT, brightness, volume, version
+//   SETUP pixel-art white Golf, link chain + state, RECONNECT, brightness, volume, version
 // Data pages carry no status text; the outer ring shows link state, SETUP explains it.
 class Dashboard {
 public:
@@ -39,7 +39,7 @@ private:
   lv_obj_t *root_ = nullptr, *pages_[PAGE_COUNT]{}, *dots_[PAGE_COUNT]{};
   lv_obj_t *outerRing_ = nullptr, *edgeFlash_ = nullptr, *demoBadge_ = nullptr;
   lv_obj_t *boot_ = nullptr, *logo_ = nullptr, *bootLine_ = nullptr, *bootCaption_ = nullptr;
-  lv_point_precise_t logoPoints_[16][6]{};  // 4 lines each: RPM 0, boot 4, BOOST 8, SETUP 12
+  lv_point_precise_t logoPoints_[12][6]{};  // 4 lines each: RPM 0, boot 4, BOOST 8
   int page_ = 0;
   bool bootDone_ = false, demo_ = false;
   gti::State lastState_ = gti::State::Stopped;
