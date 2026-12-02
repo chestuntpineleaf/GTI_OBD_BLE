@@ -27,8 +27,17 @@ struct Metric {
   bool valid = false;
   Support support = Support::Unknown;
 };
+// One tyre from an external BLE TPMS sensor. Standard OBD has no tyre pressure, so the
+// engine never fills these; a sensor source does. Order: FL, FR, RL, RR.
+struct Tyre {
+  double kpa = 0, celsius = 0;
+  uint64_t at = 0;
+  bool valid = false;
+};
 struct Snapshot {
   std::array<Metric, MetricCount> metrics{};
+  std::array<Tyre, 4> tyres{};
+  bool tyreSensors = false;  // at least one sensor is paired
   Metric boost{};
   State state = State::Stopped;
   bool intent = false, linked = false;

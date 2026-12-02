@@ -6,6 +6,7 @@
 #include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "esp_timer.h"
 #include <atomic>
 #include <cstring>
 namespace companion {
@@ -13,6 +14,9 @@ namespace companion {
 static const ble_uuid128_t svc=BLE_UUID128_INIT(1,0,0,0,0,0,0,0x80,0,0x49,0x54,0x47,1,0,0xde,0xc0);
 static const ble_uuid128_t cfg=BLE_UUID128_INIT(1,0,0,0,0,0,0,0x80,0,0x49,0x54,0x47,2,0,0xde,0xc0);
 static const ble_uuid128_t sample=BLE_UUID128_INIT(1,0,0,0,0,0,0,0x80,0,0x49,0x54,0x47,3,0,0xde,0xc0);
+// 0004: phone writes wall time on connect (optional; older apps simply do not write it).
+static const ble_uuid128_t timeChr=BLE_UUID128_INIT(1,0,0,0,0,0,0,0x80,0,0x49,0x54,0x47,4,0,0xde,0xc0);
+static std::atomic<int64_t> wallBase{0};static std::atomic<int> wallTz{0};static std::atomic<bool> haveTime{false};
 static std::atomic<uint16_t> conn{BLE_HS_CONN_HANDLE_NONE};static std::atomic<bool> subscribed{false},needAdv{false};
 static uint16_t sampleHandle;static QueueHandle_t updates;static gti::CollectorConfig config;
 static portMUX_TYPE mux=portMUX_INITIALIZER_UNLOCKED;
@@ -24,6 +28,21 @@ static int access(uint16_t,uint16_t,ble_gatt_access_ctxt* c,void*){
  if(OS_MBUF_PKTLEN(c->om)!=8||os_mbuf_copydata(c->om,0,8,b)||!gti::decodeConfig(b,8,next))return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
  return xQueueSend(updates,&next,0)==pdTRUE?0:BLE_ATT_ERR_INSUFFICIENT_RES;
 }
+static int accessTime(uint16_t,uint16_t,ble_gatt_access_ctxt* c,void*){
+ if(c->op!=BLE_GATT_ACCESS_OP_WRITE_CHR)return BLE_ATT_ERR_READ_NOT_PERMITTED;
+ uint8_t b[11];gti::WallTime t;
+ if(OS_MBUF_PKTLEN(c->om)!=11||os_mbuf_copydata(c->om,0,11,b)||!gti::decodeTime(b,11,t))return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+ wallBase=t.unixMs-int64_t(esp_timer_get_time()/1000);wallTz=t.tzMinutes;haveTime=true;
+ return 0;
+}
+bool phoneConnected(){return subscribed&&conn!=BLE_HS_CONN_HANDLE_NONE;}
+bool wallClock(uint64_t nowMs,int64_t& unixMs,int& tzMinutes){
+ if(!haveTime)
+  return false;
+ unixMs=wallBase+int64_t(nowMs);
+ tzMinutes=wallTz;
+ return true;
+}
 static int gap(ble_gap_event* e,void*){
  if(e->type==BLE_GAP_EVENT_CONNECT){if(!e->connect.status)conn=e->connect.conn_handle;else needAdv=true;}
  if(e->type==BLE_GAP_EVENT_DISCONNECT){conn=BLE_HS_CONN_HANDLE_NONE;subscribed=false;needAdv=true;}
@@ -34,8 +53,9 @@ bool init(){
  updates=xQueueCreate(4,sizeof(config));if(!updates)return false;
  nvs_handle_t h;if(nvs_open("gti-collector",NVS_READONLY,&h)==ESP_OK){uint8_t b[8];size_t n=8;if(nvs_get_blob(h,"config",b,&n)==ESP_OK)gti::decodeConfig(b,n,config);nvs_close(h);}
  ble_svc_gap_init();ble_svc_gatt_init();ble_svc_gap_device_name_set("GTI-COMPANION");
- static ble_gatt_chr_def chars[3]{};chars[0].uuid=&cfg.u;chars[0].access_cb=access;chars[0].flags=BLE_GATT_CHR_F_READ|BLE_GATT_CHR_F_WRITE;
+ static ble_gatt_chr_def chars[4]{};chars[0].uuid=&cfg.u;chars[0].access_cb=access;chars[0].flags=BLE_GATT_CHR_F_READ|BLE_GATT_CHR_F_WRITE;
  chars[1].uuid=&sample.u;chars[1].access_cb=access;chars[1].flags=BLE_GATT_CHR_F_NOTIFY;chars[1].val_handle=&sampleHandle;
+ chars[2].uuid=&timeChr.u;chars[2].access_cb=accessTime;chars[2].flags=BLE_GATT_CHR_F_WRITE;
  static ble_gatt_svc_def services[2]{};services[0].type=BLE_GATT_SVC_TYPE_PRIMARY;services[0].uuid=&svc.u;services[0].characteristics=chars;
  return !ble_gatts_count_cfg(services)&&!ble_gatts_add_svcs(services);
 }

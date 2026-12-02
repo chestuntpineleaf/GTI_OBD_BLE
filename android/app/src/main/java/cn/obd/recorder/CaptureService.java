@@ -45,6 +45,8 @@ public final class CaptureService extends Service {
     static final UUID SERVICE = UUID.fromString("c0de0001-4754-4900-8000-000000000001"),
             CFG = UUID.fromString("c0de0002-4754-4900-8000-000000000001"),
             DATA = UUID.fromString("c0de0003-4754-4900-8000-000000000001"),
+            // Optional: firmware 0.3+ takes the phone's wall time so its trip files are named by day.
+            TIME = UUID.fromString("c0de0004-4754-4900-8000-000000000001"),
             CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private static final long GATT_TIMEOUT_MS = 12000, SILENT_MS = 10000, RSSI_EVERY_MS = 5000, CONFIG_TIMEOUT_MS = 5000;
 
@@ -57,7 +59,8 @@ public final class CaptureService extends Service {
     private Handler h;
     private BluetoothAdapter adapter;
     private BluetoothGatt gatt;
-    private BluetoothGattCharacteristic cfg;
+    private BluetoothGattCharacteristic cfg, timeChr;
+    private boolean timeSent, logPaused;
     private SessionLog log;
     private boolean running, scanning, busy, ready;
     private long deadline, nextScan, lastRx, nextRssi;
@@ -107,6 +110,7 @@ public final class CaptureService extends Service {
 
     private void start() {
         if (running) return;
+        logPaused = false;
         try {
             log = new SessionLog(this, "GTI-COMPANION");
         } catch (Exception e) {
@@ -123,9 +127,27 @@ public final class CaptureService extends Service {
         h.post(pulse);
     }
 
-    /** Append to the session log; a log failure ends collection because nothing could be kept. */
+    /**
+     * Append to the session log. A full log rolls over to a new file; low phone storage pauses saving
+     * but keeps receiving and showing data; any other write failure ends collection.
+     */
     private void event(String kind, Object... fields) {
         try {
+            if (log != null && log.lowSpace()) {
+                SessionLog old = log;
+                log = null;
+                logPaused = true;
+                try { old.close(); } catch (Exception ignored) { }
+                store.post(() -> store.event("storage_low", "手机存储不足 64 MB，暂停保存记录；显示不受影响"));
+            }
+            if (log != null && log.full()) {
+                SessionLog old = log;
+                log = new SessionLog(this, "GTI-COMPANION");
+                old.event("session_end", "reason", "rollover", "next", log.id);
+                old.close();
+                final String next = log.id;
+                store.post(() -> store.event("log_rollover", "记录满 64 MB，接着写新文件 " + next));
+            }
             if (log != null) log.event(kind, fields);
         } catch (Exception e) {
             final String why = e.getMessage();
@@ -208,7 +230,7 @@ public final class CaptureService extends Service {
             try { old.disconnect(); old.close(); } catch (Exception ignored) { }
         }
         boolean wasReady = ready;
-        cfg = null; busy = false; expected = null; deadline = 0; ready = false;
+        cfg = null; timeChr = null; timeSent = false; busy = false; expected = null; deadline = 0; ready = false;
         reconnects++;
         long wait = Math.min(30000, 1000L << Math.min(retries++, 5));
         nextScan = now() + wait;
@@ -251,6 +273,7 @@ public final class CaptureService extends Service {
                 if (status != 0) { retry("discover_failed"); return; }
                 BluetoothGattService s = g.getService(SERVICE);
                 cfg = s == null ? null : s.getCharacteristic(CFG);
+                timeChr = s == null ? null : s.getCharacteristic(TIME);
                 BluetoothGattCharacteristic data = s == null ? null : s.getCharacteristic(DATA);
                 if (cfg == null || data == null || !g.setCharacteristicNotification(data, true)) { retry("missing_companion_service"); return; }
                 BluetoothGattDescriptor d = data.getDescriptor(CCCD);
@@ -280,6 +303,11 @@ public final class CaptureService extends Service {
         @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
             h.post(() -> {
                 if (g != gatt) return;
+                if (TIME.equals(c.getUuid())) {
+                    busy = false; deadline = 0;
+                    event("time_sync", "ok", status == 0);
+                    return;
+                }
                 if (status != 0) {
                     expected = null; busy = false; deadline = 0;
                     event("config_rejected", "status", status);
@@ -313,6 +341,7 @@ public final class CaptureService extends Service {
                     event("config_read", "ok", ok, "hex", Protocol.hex(copy));
                     if (ok) Plan.adopt(CaptureService.this, mask, interval);
                     store.post(() -> store.config(ok ? TelemetryStore.CFG_LOADED : TelemetryStore.CFG_UNREADABLE, mask, interval));
+                    sendTime();
                 }
             });
         }
@@ -327,6 +356,19 @@ public final class CaptureService extends Service {
         busy = true;
         deadline = now() + CONFIG_TIMEOUT_MS;
         if (!gatt.readCharacteristic(cfg)) retry("config_read_submit_failed");
+    }
+
+    /** Once per connection, after the config read: give the board the wall time (older boards lack 0004). */
+    private void sendTime() {
+        if (timeChr == null || timeSent || busy || gatt == null) return;
+        timeSent = true;
+        byte[] t = CompanionProtocol.time(System.currentTimeMillis(), java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000);
+        busy = true;
+        deadline = now() + CONFIG_TIMEOUT_MS;
+        if (gatt.writeCharacteristic(timeChr, t, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) != BluetoothStatusCodes.SUCCESS) {
+            busy = false; deadline = 0;
+            event("time_sync", "ok", false);
+        }
     }
 
     private void sendConfig() {
@@ -345,9 +387,9 @@ public final class CaptureService extends Service {
 
     private void receive(byte[] b) {
         lastRx = now();
-        event("companion_raw", "hex", Protocol.hex(b));
         CompanionProtocol.Sample s = CompanionProtocol.decode(b);
-        if (s == null) { event("companion_malformed"); return; }
+        // Raw bytes are kept only for bad packets; ~25 good packets/s would fill 64 MB in about 4 h.
+        if (s == null) { event("companion_malformed", "hex", Protocol.hex(b)); return; }
         if (s.type == 2) {
             ByteBuffer v = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN);
             final int timeouts = v.getInt(12), recoveries = v.getInt(16), state = s.pid;
