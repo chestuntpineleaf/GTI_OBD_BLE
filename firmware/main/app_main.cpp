@@ -9,10 +9,13 @@
 #include "esp_timer.h"
 #include "esp_task_wdt.h"
 #include "esp_heap_caps.h"
+#include "driver/gpio.h"
+#include "esp_lv_adapter_input.h"
 #include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
+#include <cmath>
 
 static uint64_t nowMs() {
   return esp_timer_get_time() / 1000;
@@ -21,6 +24,83 @@ static BleLink ble;
 static Recorder recorder;
 static Dashboard dashboard;
 static std::atomic<int> command{0};
+// USB-only, volatile display demonstration. Never feeds BLE or the trip recorder.
+static std::atomic<bool> displayDemo{false};
+static std::atomic<int> requestedPage{-1};
+static std::atomic<unsigned> buttonClicks{0};
+static std::atomic<int> swipeStep{0};
+static QueueHandle_t touchReads;
+static portMUX_TYPE touchMux = portMUX_INITIALIZER_UNLOCKED;
+static esp_lcd_touch_point_data_t touchPoint{};
+static uint8_t touchCount = 0;
+static bool touchConsumed = false;
+static void IRAM_ATTR touchInterrupt(esp_lcd_touch_handle_t tp, void*) {
+  BaseType_t wake = pdFALSE;
+  xQueueOverwriteFromISR(touchReads, &tp, &wake);
+  if (wake) portYIELD_FROM_ISR();
+}
+static void touchWorker(void*) {
+  bool held = false, consumed = false;
+  int startX = 0, startY = 0;
+  for (;;) {
+    esp_lcd_touch_handle_t tp;
+    if (xQueueReceive(touchReads, &tp, portMAX_DELAY) != pdTRUE) continue;
+    esp_lcd_touch_point_data_t p{};
+    uint8_t count = 0;
+    if (esp_lcd_touch_read_data(tp) != ESP_OK) continue;
+    if (esp_lcd_touch_get_data(tp, &p, &count, 1) != ESP_OK) continue;
+    if (count && !held) { startX = p.x; startY = p.y; consumed = false; }
+    if (count && held && !consumed) {
+      int dx = int(p.x) - startX, dy = int(p.y) - startY;
+      if (std::abs(dx) >= 32 && std::abs(dx) > std::abs(dy) * 3 / 2) {
+        consumed = true;
+        swipeStep.store(dx < 0 ? 1 : -1);
+        printf("GTI_TOUCH raw_swipe dx=%d dy=%d\n", dx, dy);
+      }
+    }
+    held = count != 0;
+    portENTER_CRITICAL(&touchMux);
+    touchPoint = p; touchCount = count; touchConsumed = consumed;
+    portEXIT_CRITICAL(&touchMux);
+    if (!held) consumed = false;
+  }
+}
+static esp_err_t cachedTouch(esp_lcd_touch_handle_t, esp_lcd_touch_point_data_t* p,
+                             uint8_t* count, uint8_t maxCount, void* ctx) {
+  bool consumed;
+  portENTER_CRITICAL(&touchMux);
+  *count = maxCount ? touchCount : 0;
+  if (*count) p[0] = touchPoint;
+  consumed = touchConsumed;
+  portEXIT_CRITICAL(&touchMux);
+  if (consumed) lv_indev_wait_release(static_cast<lv_indev_t*>(ctx));
+  return ESP_OK;
+}
+static void buttonWorker(void*) {
+  // 1.75C schematic: conditioned PWR/SYS_OUT is GPIO3, high while pressed.
+  // Input only; do not change AXP2101 settings or its native long-hold action.
+  gpio_config_t cfg{};
+  cfg.pin_bit_mask = 1ULL << GPIO_NUM_3;
+  cfg.mode = GPIO_MODE_INPUT;
+  ESP_ERROR_CHECK(gpio_config(&cfg));
+  bool stable = gpio_get_level(GPIO_NUM_3), raw = stable;
+  uint64_t changed = nowMs(), pressed = 0;
+  for (;;) {
+    bool level = gpio_get_level(GPIO_NUM_3);
+    uint64_t now = nowMs();
+    if (level != raw) { raw = level; changed = now; }
+    if (raw != stable && now - changed >= 40) {
+      stable = raw;
+      if (stable) pressed = now;
+      else if (pressed && now - pressed < 800) {
+        buttonClicks.fetch_add(1);
+        puts("GTI_BUTTON short_press");
+        pressed = 0;
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+}
 static portMUX_TYPE snapshotMux = portMUX_INITIALIZER_UNLOCKED;
 static gti::Snapshot sharedSnapshot;
 static uint64_t displayStarted = 0;
@@ -110,10 +190,43 @@ static void worker(void*) {
   }
 }
 static void uiTimer(lv_timer_t*) {
+  static uint64_t lastTick = 0, perfStart = 0, maxGap = 0;
+  static unsigned frames = 0;
+  uint64_t tick = nowMs();
+  if (lastTick) maxGap = std::max(maxGap, tick - lastTick);
+  lastTick = tick; ++frames;
+  if (tick - perfStart >= 5000) {
+    if (displayDemo.load()) printf("GTI_UI timing page=%d ticks=%u elapsed=%llu max_gap=%llu\n",
+      dashboard.page(), frames, (unsigned long long)(tick-perfStart), (unsigned long long)maxGap);
+    frames = 0; maxGap = 0; perfStart = tick;
+  }
   gti::Snapshot s;
   portENTER_CRITICAL(&snapshotMux);
   s = sharedSnapshot;
   portEXIT_CRITICAL(&snapshotMux);
+  const bool demo = displayDemo.load();
+  dashboard.setDemo(demo);
+  int page = requestedPage.exchange(-1);
+  if (page >= 0) dashboard.page(page);
+  unsigned clicks = buttonClicks.exchange(0);
+  if (clicks) dashboard.page(dashboard.page() + int(clicks % Dashboard::PAGE_COUNT));
+  int swipe = swipeStep.exchange(0);
+  if (swipe && nowMs() - displayStarted >= 2000) {
+    dashboard.page(dashboard.page() + swipe);
+    printf("GTI_UI raw_swipe page=%d\n", dashboard.page());
+  }
+  if (demo) {
+    const double wave = (1.0 + std::sin(nowMs() / 3000.0)) / 2.0;
+    s = gti::Snapshot{};
+    s.now = nowMs(); s.lastValue = s.now; s.epoch = 0xDE00;
+    s.state = gti::State::Live; s.linked = true; s.intent = true;
+    const double values[] = {900 + 4500 * wave, 20 + 90 * wave, 92, 101,
+                            35 + 180 * wave, 100, 31, 10 + 75 * wave, 14.1, 25 + 60 * wave};
+    for (unsigned i = 0; i < sizeof(values)/sizeof(values[0]); ++i)
+      s.metrics[i] = {values[i], s.now, true, gti::Support::Observed};
+    s.boost = {(values[gti::MAP] - values[gti::Baro]) / 100.0,
+               s.now, true, gti::Support::Observed};
+  }
   // Milliseconds since the display started. Not clamped: the boot animation stops by itself at 2 s,
   // and easing, pulses, peak fade and page slides need a clock that keeps running.
   dashboard.update(s, uint32_t(nowMs() - displayStarted));
@@ -129,8 +242,12 @@ static void console(void*) {
         command.store(1);
       else if (!strcmp(line, "logs"))
         command.store(2);
+      else if (!strcmp(line, "demo on")) { displayDemo.store(true); puts("DISPLAY DEMO ON (not recorded or transmitted)"); }
+      else if (!strcmp(line, "demo off")) { displayDemo.store(false); puts("DISPLAY DEMO OFF"); }
+      else if (strlen(line) == 6 && !strncmp(line, "page ", 5) && line[5] >= '0' && line[5] <= '6')
+        requestedPage.store(line[5] - '0');
       else
-        puts("GTI commands: reconnect | logs (pauses acquisition; reconnect resumes)");
+        puts("GTI commands: reconnect | logs | demo on/off | page 0..6");
     } else {
       clearerr(stdin);
       vTaskDelay(pdMS_TO_TICKS(100));
@@ -157,10 +274,28 @@ extern "C" void app_main() {
   if (bsp_display_lock(5000) == ESP_OK) {
     displayStarted = nowMs();
     dashboard.create(false, retry);
+    auto* touch = bsp_display_get_input_dev();
+    // Read CST9217 on a separate task: a heavy AMOLED frame must not lose swipe start points.
+    touchReads = xQueueCreate(1, sizeof(esp_lcd_touch_handle_t));
+    if (touch && touchReads && xTaskCreate(touchWorker, "gti_touch", 4096, nullptr, 4, nullptr) == pdPASS) {
+      esp_lv_adapter_touch_callbacks_t callbacks{};
+      callbacks.on_interrupt = touchInterrupt;
+      callbacks.custom_touch_read = cachedTouch;
+      callbacks.user_ctx = touch;
+      ESP_ERROR_CHECK(esp_lv_adapter_set_touch_callbacks(touch, &callbacks));
+    } else dashboard.attachInput(touch);
+    if (touch) lv_indev_add_event_cb(touch, [](lv_event_t* e) {
+      auto code = lv_event_get_code(e);
+      if (code != LV_EVENT_PRESSED && code != LV_EVENT_RELEASED) return;
+      lv_point_t point{};
+      lv_indev_get_point(static_cast<lv_indev_t*>(lv_event_get_target(e)), &point);
+      printf("GTI_TOUCH event=%d x=%ld y=%ld\n", int(code), long(point.x), long(point.y));
+    }, LV_EVENT_ALL, nullptr);
     dashboard.update(gti::Snapshot{}, 0);
-    lv_timer_create(uiTimer, 100, nullptr);
+    lv_timer_create(uiTimer, 33, nullptr);
     bsp_display_unlock();
   } else
     recorder.event("display_lock_failed", 0, 0, true);
   xTaskCreate(console, "gti_console", 4096, nullptr, 1, nullptr);
+  xTaskCreate(buttonWorker, "gti_button", 2048, nullptr, 2, nullptr);
 }

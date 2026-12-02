@@ -7,7 +7,7 @@ namespace {
 constexpr uint32_t TREND_SAMPLE_MS = 250;
 constexpr uint32_t TREND_WINDOW_S  = 30;
 constexpr uint32_t TREND_POINTS    = (TREND_WINDOW_S * 1000) / TREND_SAMPLE_MS;   // 120
-// Chart Y axes: primary = RPM 0..7000 (int32 as RPM). Secondary = boost,
+// Chart Y axes: primary = RPM 0..8000 (int32 as RPM). Secondary = boost,
 // stored as centi-bar (-100..+150) so it fits int32 w/o losing resolution.
 constexpr int32_t BOOST_SCALE = 100;
 }
@@ -22,7 +22,7 @@ void Dashboard::buildTrend() {
   lv_obj_set_size(chart_, 298, 210);
   lv_chart_set_type(chart_, LV_CHART_TYPE_LINE);
   lv_chart_set_point_count(chart_, TREND_POINTS);
-  lv_chart_set_axis_range(chart_, LV_CHART_AXIS_PRIMARY_Y, 0, 7000);
+  lv_chart_set_axis_range(chart_, LV_CHART_AXIS_PRIMARY_Y, 0, 8000);
   lv_chart_set_axis_range(chart_, LV_CHART_AXIS_SECONDARY_Y, -BOOST_SCALE, int32_t(1.5 * BOOST_SCALE));
   lv_chart_set_div_line_count(chart_, 4, 4);
   lv_obj_set_style_bg_color(chart_, color(BG), 0);
@@ -45,7 +45,7 @@ void Dashboard::buildTrend() {
   auto* r1Sw = box(p, 148, 360, 18, 3, WHITE);
   lv_obj_set_style_radius(r1Sw, 1, 0);
   (void)r1Sw;
-  text(p, "RPM 0-7000", 230, 353, &lv_font_montserrat_12, WHITE);
+  text(p, "RPM 0-8000", 230, 353, &lv_font_montserrat_12, WHITE);
   // Row 2: amber swatch + text
   auto* r2Sw = box(p, 148, 382, 18, 3, AMBER);
   lv_obj_set_style_radius(r2Sw, 1, 0);
@@ -62,7 +62,7 @@ void Dashboard::updateTrend(const gti::Snapshot& s, uint32_t bootMs) {
   if (bootMs - trendLastSample_ < TREND_SAMPLE_MS && trendLastSample_ != 0) return;
   trendLastSample_ = bootMs;
   const auto& r = s.metrics[gti::RPM];
-  int32_t rv = r.valid ? std::clamp<int32_t>(int32_t(r.value + 0.5), 0, 7000)
+  int32_t rv = r.valid ? std::clamp<int32_t>(int32_t(r.value + 0.5), 0, 8000)
                        : LV_CHART_POINT_NONE;
   int32_t bv;
   if (s.boost.valid) {

@@ -4,8 +4,9 @@
 using namespace dash_ui;
 
 static void drawGauge(Dashboard* /*self*/, lv_obj_t* p, lv_obj_t*& arc_out,
-                      lv_obj_t*& ring_out, lv_point_precise_t ticks[57][2]) {
-  auto* rim = box(p, 2, 2, 462, 462);
+                      lv_obj_t*& ring_out, lv_point_precise_t ticks[65][2]) {
+  auto* background = box(p, 0, 0, 466, 466);
+  auto* rim = box(background, 2, 2, 462, 462);
   lv_obj_set_style_radius(rim, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_border_width(rim, 1, 0);
   lv_obj_set_style_border_color(rim, color(0x1a1e23), 0);
@@ -29,7 +30,7 @@ static void drawGauge(Dashboard* /*self*/, lv_obj_t* p, lv_obj_t*& arc_out,
   lv_obj_set_pos(arc_out, 13, 13);
   lv_obj_set_size(arc_out, 440, 440);
   lv_arc_set_bg_angles(arc_out, 135, 405);
-  lv_arc_set_range(arc_out, 0, 7000);
+  lv_arc_set_range(arc_out, 0, 8000);
   lv_arc_set_value(arc_out, 0);
   lv_obj_remove_style(arc_out, nullptr, LV_PART_KNOB);
   lv_obj_remove_flag(arc_out, LV_OBJ_FLAG_CLICKABLE);
@@ -38,25 +39,37 @@ static void drawGauge(Dashboard* /*self*/, lv_obj_t* p, lv_obj_t*& arc_out,
   lv_obj_set_style_arc_color(arc_out, color(WHITE), LV_PART_INDICATOR);
   lv_obj_set_style_arc_width(arc_out, 7, LV_PART_INDICATOR);
   lv_obj_set_style_arc_rounded(arc_out, false, LV_PART_INDICATOR);
-  for (int i = 0; i <= 56; i++) {
-    double a = (135 + i * 270.0 / 56) * 3.141592653589793 / 180;
+  for (int i = 0; i <= 64; i++) {
+    double a = (135 + i * 270.0 / 64) * 3.141592653589793 / 180;
     bool major = i % 8 == 0;
     float outer = 207, inner = major ? 193 : 200;
     ticks[i][0] = {lv_value_precise_t(233 + inner * cos(a)),
                    lv_value_precise_t(233 + inner * sin(a))};
     ticks[i][1] = {lv_value_precise_t(233 + outer * cos(a)),
                    lv_value_precise_t(233 + outer * sin(a))};
-    auto* l = lv_line_create(p);
+    auto* l = lv_line_create(background);
     lv_line_set_points(l, ticks[i], 2);
     lv_obj_set_style_line_width(l, major ? 3 : 1, 0);
     lv_obj_set_style_line_color(l, color(i >= 48 ? RED : (major ? 0xa1a6ab : DIM)), 0);
-    if (major && i > 0 && i < 56) {
+    if (major) {
       char b[4];
       snprintf(b, sizeof(b), "%d", i / 8);
-      text(p, b, int(233 + 178 * cos(a)), int(224 + 178 * sin(a)), &lv_font_montserrat_16,
+      text(background, b, int(233 + 178 * cos(a)), int(224 + 178 * sin(a)), &lv_font_montserrat_16,
            i >= 48 ? RED : MUTED);
     }
   }
+#if LV_USE_SNAPSHOT
+  // Flatten the static dial once; avoid repainting 57 vector tick objects on each RPM frame.
+  auto* cached = lv_snapshot_take(background, LV_COLOR_FORMAT_RGB565);
+  if (cached) {
+    auto* image = lv_image_create(p);
+    lv_image_set_src(image, cached);
+    lv_obj_remove_flag(image, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_move_to_index(image, 0);
+    lv_obj_delete(background);
+    // The image and its buffer live for the lifetime of this single dashboard.
+  }
+#endif
 }
 
 void Dashboard::buildMain() {
@@ -101,11 +114,11 @@ static void renderMainArc(Dashboard* self, const gti::Metric& m, uint32_t bootMs
                           bool sweepActive, uint32_t sweepStart) {
   (void)self;
   if (sweepActive) {
-    // Cosmetic 0->7000->0 in 1.2 s; blank the number.
+    // Cosmetic 0->8000->0 in 1.2 s; blank the number.
     uint32_t dt = bootMs - sweepStart;
     int v;
-    if (dt < 600) v = int(dt * 7000 / 600);
-    else if (dt < 1200) v = int((1200 - dt) * 7000 / 600);
+    if (dt < 600) v = int(dt * 8000 / 600);
+    else if (dt < 1200) v = int((1200 - dt) * 8000 / 600);
     else v = 0;
     lv_obj_set_style_arc_opa(arc, 255, LV_PART_INDICATOR);
     lv_arc_set_value(arc, v);
@@ -131,9 +144,9 @@ static void renderMainArc(Dashboard* self, const gti::Metric& m, uint32_t bootMs
   double dt = bootMs > targetMs ? double(bootMs - targetMs) : 0;
   double k = std::min(1.0, dt / 140.0);
   shown = shown + (target - shown) * (0.35 + 0.65 * k);
-  int displayed = std::clamp(int(shown + 0.5), 0, 7999);
+  int displayed = std::clamp(int(shown + 0.5), 0, 8000);
   lv_obj_set_style_arc_opa(arc, 255, LV_PART_INDICATOR);
-  lv_arc_set_value(arc, std::min(displayed, 7000));
+  lv_arc_set_value(arc, std::min(displayed, 8000));
   uint32_t ac = WHITE;
   if (displayed >= 6000) ac = RED;
   else if (displayed >= 5000) ac = AMBER;

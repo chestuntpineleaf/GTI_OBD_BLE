@@ -4,6 +4,8 @@
 #include "esp_system.h"
 #include "esp_spiffs.h"
 #include "esp_partition.h"
+#include "esp_heap_caps.h"
+#include "freertos/idf_additions.h"
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -14,7 +16,8 @@ static uint64_t ms() {
 }
 bool Recorder::init() {
   boot_ = esp_random();
-  queue_ = xQueueCreate(64, sizeof(Row));
+  // Log rows need no DMA access. Keep the 64 KiB queue off the scarce internal heap.
+  queue_ = xQueueCreateWithCaps(64, sizeof(Row), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!queue_)
     return false;
   return xTaskCreate(run, "gti_log", 6144, this, 2, nullptr) == pdPASS;

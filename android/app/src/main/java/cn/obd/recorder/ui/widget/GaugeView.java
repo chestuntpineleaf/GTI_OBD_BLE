@@ -14,12 +14,12 @@ import cn.obd.recorder.R;
 import cn.obd.recorder.ui.Ui;
 
 /**
- * Tachometer drawn like the ESP32 page: 270° arc, 0..7000 rpm, ticks every 125 rpm, red zone from 6000.
+ * Tachometer drawn like the ESP32 page: 270° arc, 0..8000 rpm, ticks every 125 rpm, red zone from 6000.
  * The arc eases toward the latest reading; the number always shows the latest reading itself, never an
  * interpolated value. Invalid data empties the arc and shows a dash.
  */
 public final class GaugeView extends View {
-    private static final float START = 135, SWEEP = 270, MAX = 7000, RED = 6000, AMBER = 5000, SHIFT = 6300;
+    private static final float START = 135, SWEEP = 270, MAX = 8000, RED = 6000, AMBER = 5000, SHIFT = 6300;
 
     private final Paint disc = new Paint(Paint.ANTI_ALIAS_FLAG), track = new Paint(Paint.ANTI_ALIAS_FLAG),
             zone = new Paint(Paint.ANTI_ALIAS_FLAG), arc = new Paint(Paint.ANTI_ALIAS_FLAG), glow = new Paint(Paint.ANTI_ALIAS_FLAG),
@@ -105,7 +105,7 @@ public final class GaugeView extends View {
         // Ticks and labels.
         float outer = r - stroke - s * 0.025f;
         label.setTextSize(s * 0.048f);
-        for (int i = 0; i <= 56; i++) {
+        for (int i = 0; i <= 64; i++) {
             float rpm = i * 125f;
             double a = Math.toRadians(angle(rpm));
             boolean major = i % 8 == 0;

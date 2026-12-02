@@ -9,6 +9,8 @@ public:
   };
   void create(bool demo, void (*retryFn)());
   void update(const gti::Snapshot&, uint32_t bootMs);
+  void setDemo(bool enabled);
+  void attachInput(lv_indev_t* input);
   void page(int);
   int page() const { return page_; }
   // Bitmask of gti::MetricId bits for metrics visibly in use on the current page.
@@ -36,7 +38,7 @@ private:
   lv_obj_t *boostTrack_ = nullptr, *boostFill_ = nullptr, *boostPeak_ = nullptr;
   lv_obj_t *boostNumMain_ = nullptr, *boostPeakLbl_ = nullptr, *boostHintMain_ = nullptr;
   lv_point_precise_t boostPeakPts_[2]{};
-  lv_point_precise_t ticks_[57][2]{};
+  lv_point_precise_t ticks_[65][2]{};
 
   // ---- TEMP (three bands) ----
   struct Band {
@@ -112,6 +114,11 @@ private:
   // Thermal palette with 2 C hysteresis.
   int thermalLevel(int channel, double value);
   static void touchCb(lv_event_t*);
+  void pollInput();
+  lv_indev_t* input_ = nullptr;
+  bool fingerDown_ = false;
+  lv_point_t touchStart_{};
+  bool touchDown_ = false;
   static void retryCb(lv_event_t*);
   static void peakLongCb(lv_event_t*);
 };
