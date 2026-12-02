@@ -19,6 +19,7 @@
     <string name="pill_searching">连接中</string>
     <string name="pill_idle">未采集</string>
     <string name="pill_issue">需要授权</string>
+    <string name="pill_pick">连接状态，点一下选择要连接的设备</string>
 
     <!-- Notification -->
     <string name="notify_channel">GTI 同步记录</string>

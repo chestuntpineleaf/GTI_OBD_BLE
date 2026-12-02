@@ -192,8 +192,11 @@ public final class CaptureService extends Service {
         }
         scanning = true;
         deadline = now() + GATT_TIMEOUT_MS;
-        adapter.getBluetoothLeScanner().startScan(
-                Collections.singletonList(new ScanFilter.Builder().setServiceUuid(new ParcelUuid(SERVICE)).build()),
+        // A board picked from the top-bar device list: only that one; otherwise the first GTI board found.
+        ScanFilter.Builder filter = new ScanFilter.Builder().setServiceUuid(new ParcelUuid(SERVICE));
+        String pinned = Plan.board(this);
+        if (pinned != null && BluetoothAdapter.checkBluetoothAddress(pinned)) filter.setDeviceAddress(pinned);
+        adapter.getBluetoothLeScanner().startScan(Collections.singletonList(filter.build()),
                 new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCallback);
         phase(TelemetryStore.LINK_SCANNING, "");
     }
@@ -223,6 +226,7 @@ public final class CaptureService extends Service {
 
     /** Tear down and schedule a rescan with capped exponential backoff (1 s .. 30 s). */
     private void retry(String why) {
+        if (why.equals("manual_retry")) retries = 0; // user asked (or picked a board): rescan in 1 s, not after the backoff
         stopScan();
         BluetoothGatt old = gatt;
         gatt = null;

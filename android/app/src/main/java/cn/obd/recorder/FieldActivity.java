@@ -70,6 +70,12 @@ public final class FieldActivity extends Activity implements FieldRun.Ui {
         super.onCreate(saved);
         prefs = getSharedPreferences("field", MODE_PRIVATE);
         selected = prefs.getString("address", null);
+        String picked = getIntent().getStringExtra("address"); // chosen in the top-bar device list
+        if (picked != null) {
+            selected = picked;
+            String n = getIntent().getStringExtra("name");
+            prefs.edit().putString("address", picked).putString("name", n == null ? "" : n).apply();
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(build());
         if (hasPermissions()) startScan();
@@ -263,16 +269,9 @@ public final class FieldActivity extends Activity implements FieldRun.Ui {
         if (!refreshQueued) { refreshQueued = true; ui.postDelayed(() -> { refreshQueued = false; refresh(); }, 700); }
     }
 
-    private static boolean likely(Found f) {
-        String n = f.name.toLowerCase(Locale.ROOT);
-        if (n.contains("vlink") || n.contains("v-link") || n.contains("vgate") || n.contains("icar") || n.contains("obd") || n.contains("elm"))
-            return true;
-        return f.uuids.contains("18F0") || f.uuids.contains("FFF0") || f.uuids.contains("FFE0");
-    }
+    private static boolean likely(Found f) { return cn.obd.recorder.field.Devices.adapter(f.name, f.uuids); }
 
-    private static String shortUuid(String s) {
-        return s.endsWith("-0000-1000-8000-00805f9b34fb") && s.startsWith("0000") ? s.substring(4, 8).toUpperCase(Locale.ROOT) : s;
-    }
+    private static String shortUuid(String s) { return cn.obd.recorder.field.Devices.shortUuid(s); }
 
     private void refresh() {
         deviceList.removeAllViews();

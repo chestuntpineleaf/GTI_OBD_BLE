@@ -66,6 +66,13 @@ public final class FieldElmTest {
         f.deviceName = "OBDII";
         check(FieldVerdict.judge(f).toString().contains("✗ 名字 OBDII 不在微雪名单里"), "unknown name");
 
-        System.out.println("PASS: field test allowlist, ELM frames (single, multi-frame, two ECUs), PID formulas, verdict");
+        // Device list classification.
+        check(Devices.board("GTI-COMPANION", new ArrayList<String>()), "board by name");
+        check(Devices.board("", Arrays.asList("c0de0001-4754-4900-8000-000000000001")), "board by service");
+        check(Devices.adapter("IOS-Vlink", new ArrayList<String>()) && Devices.adapter("", Arrays.asList("18F0")), "adapter");
+        check(!Devices.adapter("Xiaomi Band", Arrays.asList("FE95")) && !Devices.board("Xiaomi Band", new ArrayList<String>()), "other");
+        check(Devices.shortUuid("000018f0-0000-1000-8000-00805f9b34fb").equals("18F0"), "short uuid");
+
+        System.out.println("PASS: field test allowlist, ELM frames (single, multi-frame, two ECUs), PID formulas, verdict, device list");
     }
 }

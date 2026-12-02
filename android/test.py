@@ -23,6 +23,6 @@ with tempfile.TemporaryDirectory(prefix='obd-test-') as folder:
 
     # Direct 2S field test: pure parsing and verdict classes only (FieldRun needs Android).
     subprocess.run([str(a.java_home/'bin/javac'),'--release','8','-encoding','UTF-8','-d',folder,
-        *[str(root/('app/src/main/java/cn/obd/recorder/field/'+n+'.java')) for n in ('ElmText','FieldSummary','FieldVerdict')],
+        *[str(root/('app/src/main/java/cn/obd/recorder/field/'+n+'.java')) for n in ('ElmText','FieldSummary','FieldVerdict','Devices')],
         str(root/'tests/FieldElmTest.java')],check=True)
     subprocess.run([str(a.java_home/'bin/java'),'-cp',folder,'cn.obd.recorder.field.FieldElmTest'],check=True)

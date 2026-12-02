@@ -30,6 +30,16 @@ public final class Plan {
     }
     public static void setDemo(Context c, boolean on) { prefs(c).edit().putBoolean("demo", on).apply(); }
 
+    /** ESP32 board the phone connects to; null = the first GTI board found (the old behaviour). */
+    public static String board(Context c) { return prefs(c).getString("board_address", null); }
+    public static String boardName(Context c) { return prefs(c).getString("board_name", ""); }
+    public static void setBoard(Context c, String address, String name) {
+        SharedPreferences.Editor e = prefs(c).edit();
+        if (address == null) e.remove("board_address").remove("board_name");
+        else e.putString("board_address", address).putString("board_name", name == null ? "" : name);
+        e.apply();
+    }
+
     public static boolean enabled(int mask, Metric m) { return m.derived() ? true : (mask & (1 << m.index)) != 0; }
     static int sanitize(int mask) { return (mask | CORE_MASK) & ALL_MASK; }
     static int sanitizeInterval(int ms) {

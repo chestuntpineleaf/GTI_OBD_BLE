@@ -98,6 +98,9 @@ public final class MainActivity extends Activity implements TelemetryStore.Liste
             nav[i].setContentDescription(getString(NAV_LABELS[i]));
             nav[i].setOnClickListener(v -> select(index));
         }
+        // The status pill opens the device list: pick the GTI board, or the iCar 2S for a direct test.
+        pill.setOnClickListener(v -> cn.obd.recorder.ui.DevicePicker.show(this));
+        pill.setContentDescription(getString(R.string.pill_pick));
         if (saved != null) exportSession = saved.getString("export", "");
         tab = saved != null ? saved.getInt("tab", 0) : getIntent().getIntExtra("tab", 0);
         select(Math.max(0, Math.min(3, tab)));
@@ -200,7 +203,7 @@ public final class MainActivity extends Activity implements TelemetryStore.Liste
             color = vehicle ? R.color.ok : R.color.warn;
         } else if (s.link == TelemetryStore.LINK_RECOVERING) { text = R.string.pill_recovering; color = R.color.warn; }
         else { text = R.string.pill_searching; color = R.color.warn; }
-        Ui.chip(pill, getString(text), getColor(color));
+        Ui.chip(pill, getString(text) + " ▾", getColor(color)); // ▾: tap to choose the device
     }
 
     // ---- collection control ----
@@ -254,6 +257,13 @@ public final class MainActivity extends Activity implements TelemetryStore.Liste
     public void startCapture() { userStopped = false; attempted = false; autoStart(); }
 
     public void retryCapture() { send(CaptureService.RETRY); }
+
+    /** After a board was picked in the device list: reconnect now (start collecting if it was stopped). */
+    public void reconnectBoard() {
+        if (Plan.demo(this)) return;
+        if (CaptureService.isRunning() && TelemetryStore.live().running) send(CaptureService.RETRY);
+        else startCapture();
+    }
 
     public void stopCapture() {
         userStopped = true;
