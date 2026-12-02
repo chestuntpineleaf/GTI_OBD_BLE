@@ -128,6 +128,7 @@ static void run(Dashboard& dash, gti::Snapshot s, uint32_t from, uint32_t to) {
     for (int k = 0; k < gti::MetricCount; k++)
       if (s.metrics[k].valid) s.metrics[k].at = t;
     if (s.boost.valid) s.boost.at = t;
+    if (s.lastValue) s.lastValue = t;
     dash.update(s, t);
     g_tick_ms = t;
     lv_timer_handler();
@@ -229,6 +230,12 @@ int main(int argc, char** argv) {
   gti::Snapshot attention = searching;
   attention.state = gti::State::Attention;
   shot(dash, Dashboard::RPM, attention, clock, dir, tag + "_link_attention.png");
+  shot(dash, Dashboard::SETUP, attention, clock, dir, tag + "_p5_setup_attention.png");
+  gti::Snapshot linked = cruise;
+  linked.rssi = -61; linked.epoch = 3; linked.timeouts = 1;
+  linked.lastValue = 1;   // re-stamped by run(); only needs to be non-zero
+  dash.setPhoneLinked(true);
+  shot(dash, Dashboard::SETUP, linked, clock, dir, tag + "_p5_setup.png");
   std::printf("preview %s frames written to %s\n", tag.c_str(), dir.c_str());
   return 0;
 }

@@ -7,14 +7,18 @@
 //   QUAD  oil / coolant / intake / boost in four cells + battery voltage
 //   ARCS  three arc segments: throttle / pedal / engine load
 //   TPMS  four tyres around a top-view car (needs external BLE sensors)
-// Link state is a top status line plus the outer ring, not a page of its own.
+//   SETUP link chain + state, RECONNECT, screen brightness, version
+// Data pages carry no status text; the outer ring shows link state, SETUP explains it.
 class Dashboard {
 public:
-  static constexpr int PAGE_COUNT = 5;
-  enum Page : int { RPM = 0, BOOST = 1, QUAD = 2, ARCS = 3, TPMS = 4 };
+  static constexpr int PAGE_COUNT = 6;
+  enum Page : int { RPM = 0, BOOST = 1, QUAD = 2, ARCS = 3, TPMS = 4, SETUP = 5 };
   void create(bool demo, void (*retryFn)());
   void update(const gti::Snapshot&, uint32_t bootMs);
   void setDemo(bool enabled);
+  // Brightness in percent (10..100); fn applies and saves it. Called once at start.
+  void setBrightness(int percent, void (*fn)(int));
+  void setPhoneLinked(bool linked) { phoneLinked_ = linked; }
   void attachInput(lv_indev_t* input);
   void page(int);
   int page() const { return page_; }
@@ -31,7 +35,7 @@ public:
 private:
   // ---- common ----
   lv_obj_t *root_ = nullptr, *pages_[PAGE_COUNT]{}, *dots_[PAGE_COUNT]{};
-  lv_obj_t *outerRing_ = nullptr, *edgeFlash_ = nullptr, *demoBadge_ = nullptr, *alert_ = nullptr;
+  lv_obj_t *outerRing_ = nullptr, *edgeFlash_ = nullptr, *demoBadge_ = nullptr;
   lv_obj_t *boot_ = nullptr, *logo_ = nullptr, *bootLine_ = nullptr, *bootCaption_ = nullptr;
   lv_point_precise_t logoPoints_[12][6]{};
   int page_ = 0;
@@ -69,6 +73,13 @@ private:
   lv_obj_t *tpmsStatus_ = nullptr, *tpmsHint_ = nullptr;
   lv_point_precise_t carPts_[8][2]{};
 
+  // ---- SETUP ----
+  lv_obj_t *setState_ = nullptr, *setDiag_ = nullptr, *brightLbl_ = nullptr;
+  lv_obj_t *chainDot_[4]{}, *chainLbl_[4]{}, *chainLink_[3]{};
+  int brightness_ = 35;
+  void (*brightFn_)(int) = nullptr;
+  bool phoneLinked_ = false;
+
   // ---- global state ----
   double rpmShown_ = 0, rpmTarget_ = 0;
   bool rpmValid_ = false;
@@ -89,6 +100,7 @@ private:
   void buildQuad();
   void buildArcs();
   void buildTpms();
+  void buildSetup();
   void buildBoot();
   void buildOuterRing();
   void updateRpm(const gti::Snapshot&, uint32_t);
@@ -96,7 +108,7 @@ private:
   void updateQuad(const gti::Snapshot&, uint32_t);
   void updateArcs(const gti::Snapshot&, uint32_t);
   void updateTpms(const gti::Snapshot&, uint32_t);
-  void updateAlert(const gti::Snapshot&, uint32_t);
+  void updateSetup(const gti::Snapshot&, uint32_t);
   void updateOuterRing(const gti::Snapshot&, uint32_t);
   void updateEdgeFlash(const gti::Snapshot&, uint32_t);
   void updatePageAnim(uint32_t);
@@ -108,6 +120,7 @@ private:
   bool fingerDown_ = false;
   lv_point_t touchStart_{};
   bool touchDown_ = false;
-  static void tapCb(lv_event_t*);
+  static void retryCb(lv_event_t*);
+  static void brightCb(lv_event_t*);
   static void peakLongCb(lv_event_t*);
 };

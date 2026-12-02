@@ -45,7 +45,8 @@ CC="${CC:-clang}"
 SDK="${PREVIEW_SDK:-$(xcrun -sdk macosx --show-sdk-path 2>/dev/null || true)}"
 SYSROOT=()
 if [[ -n "$SDK" && -d "$SDK" ]]; then SYSROOT=(-isysroot "$SDK"); fi
-CXXFLAGS=(-std=c++17 -O1 -g -Wall -Wno-deprecated-declarations
+# PREVIEW_DEFS: extra -D flags for design comparisons, e.g. PREVIEW_DEFS=-DGTI_LOGO_COLOR=0xf33449
+CXXFLAGS=(-std=c++17 -O1 -g -Wall -Wno-deprecated-declarations ${PREVIEW_DEFS:-}
           -fno-exceptions -fno-rtti
           "${SYSROOT[@]}"
           -I"$HERE" -I"$LVGL" -I"$LVGL/src" $DASH_INC

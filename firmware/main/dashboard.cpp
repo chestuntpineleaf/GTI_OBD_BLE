@@ -19,7 +19,7 @@ void Dashboard::logo(lv_obj_t* p, int x, int y, float scale, int base) {
     lv_line_set_points(l, logoPoints_[base + i], lens[i]);
     lv_obj_set_pos(l, x, y);
     lv_obj_set_style_line_width(l, std::max(2, int(11 * scale)), 0);
-    lv_obj_set_style_line_color(l, color(WHITE), 0);
+    lv_obj_set_style_line_color(l, color(LOGO), 0);
     lv_obj_set_style_line_rounded(l, false, 0);
   }
 }
@@ -52,8 +52,6 @@ void Dashboard::buildOuterRing() {
   lv_obj_set_style_border_color(edgeFlash_, color(RED), 0);
   lv_obj_set_style_border_opa(edgeFlash_, 0, 0);
   lv_obj_remove_flag(edgeFlash_, lv_obj_flag_t(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE));
-  // Link problems are one short line above the page dots, on every page.
-  alert_ = text(root_, "", 233, 398, &lv_font_montserrat_20, AMBER);
 }
 
 void Dashboard::create(bool demo, void (*retryFn)()) {
@@ -67,14 +65,13 @@ void Dashboard::create(bool demo, void (*retryFn)()) {
     lv_obj_add_flag(pages_[i], LV_OBJ_FLAG_CLICKABLE);
     // LVGL otherwise bubbles gestures past the page to the screen.
     lv_obj_remove_flag(pages_[i], LV_OBJ_FLAG_GESTURE_BUBBLE);
-    // A tap retries the link when the engine gave up (Attention); otherwise does nothing.
-    lv_obj_add_event_cb(pages_[i], tapCb, LV_EVENT_SHORT_CLICKED, this);
   }
   buildRpm();
   buildBoost();
   buildQuad();
   buildArcs();
   buildTpms();
+  buildSetup();
   for (int i = 1; i < PAGE_COUNT; ++i) lv_obj_add_flag(pages_[i], LV_OBJ_FLAG_HIDDEN);
   // Page dots; each has a larger invisible hit box that jumps straight to that page.
   constexpr int DOT_W = 10, DOT_GAP = 14, DOT_H = 3, STEP = DOT_W + DOT_GAP;
@@ -157,12 +154,6 @@ void Dashboard::pollInput() {
   fingerDown_ = down;
 }
 
-void Dashboard::tapCb(lv_event_t* e) {
-  auto* self = static_cast<Dashboard*>(lv_event_get_user_data(e));
-  if (!self->bootDone_ || self->lastState_ != gti::State::Attention || !self->retryFn_) return;
-  puts("GTI_UI tap_retry");
-  self->retryFn_();
-}
 void Dashboard::peakLongCb(lv_event_t* e) {
   auto* self = static_cast<Dashboard*>(lv_event_get_user_data(e));
   self->resetPeaks(0);
@@ -175,8 +166,9 @@ uint32_t Dashboard::focusMask() const {
   case BOOST: return (1u<<MAP)|(1u<<Baro)|(1u<<Coolant);
   case QUAD:  return (1u<<Oil)|(1u<<Coolant)|(1u<<Intake)|(1u<<MAP)|(1u<<Baro)|(1u<<Voltage);
   case ARCS:  return (1u<<Throttle)|(1u<<PedalD)|(1u<<Load);
-  case TPMS:
-  default:    return 0;   // tyres come from BLE sensors, not OBD
+  case TPMS:              // tyres come from BLE sensors, not OBD
+  case SETUP:
+  default:    return 0;
   }
 }
 
@@ -227,23 +219,6 @@ bool Dashboard::focusStale(const gti::Snapshot& s) const {
   for (int i = 0; i < gti::MetricCount; i++)
     if ((m & (1u << i)) && !s.metrics[i].valid && !unavailable(s.metrics[i])) return true;
   return false;
-}
-
-// --- one status line for link problems --------------------------------------
-void Dashboard::updateAlert(const gti::Snapshot& s, uint32_t) {
-  const char* msg = "";
-  uint32_t c = AMBER;
-  switch (s.state) {
-  case gti::State::Live:       msg = focusStale(s) ? "DATA STALE" : ""; break;
-  case gti::State::Connecting: msg = "SEARCHING OBD"; break;
-  case gti::State::WaitingECU: msg = "WAITING FOR ECU"; break;
-  case gti::State::Recovering: msg = "RECONNECTING"; break;
-  case gti::State::Paused:     msg = "PAUSED"; c = MUTED; break;
-  case gti::State::Attention:  msg = "TAP TO RETRY"; c = RED; break;
-  default:                     msg = "STOPPED"; c = MUTED; break;
-  }
-  setText(alert_, msg);
-  setTextColor(alert_, c);
 }
 
 // --- outer status ring --------------------------------------------------------
@@ -329,7 +304,7 @@ void Dashboard::update(const gti::Snapshot& s, uint32_t bootMs) {
   if (visible(QUAD)) updateQuad(s, bootMs);
   if (visible(ARCS)) updateArcs(s, bootMs);
   if (visible(TPMS)) updateTpms(s, bootMs);
-  updateAlert(s, bootMs);
+  if (visible(SETUP)) updateSetup(s, bootMs);
   updateOuterRing(s, bootMs);
   updateEdgeFlash(s, bootMs);
   updatePageAnim(bootMs);

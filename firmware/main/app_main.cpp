@@ -145,6 +145,25 @@ static App app;
 static void retry() {
   command.store(1);
 }
+// Screen brightness from the SETUP page, kept in NVS (default 35 %, as before).
+static int savedBrightness() {
+  uint8_t v = 35;
+  nvs_handle_t h;
+  if (nvs_open("gti-ui", NVS_READONLY, &h) == ESP_OK) {
+    nvs_get_u8(h, "bright", &v);
+    nvs_close(h);
+  }
+  return std::clamp<int>(v, 10, 100);
+}
+static void applyBrightness(int percent) {
+  bsp_display_brightness_set(percent);
+  nvs_handle_t h;
+  if (nvs_open("gti-ui", NVS_READWRITE, &h) == ESP_OK) {
+    nvs_set_u8(h, "bright", uint8_t(percent));
+    nvs_commit(h);
+    nvs_close(h);
+  }
+}
 static void worker(void*) {
   if (!ble.init(app)) {
     recorder.event("ble_init_failed", 0, 0, true);
@@ -211,6 +230,7 @@ static void uiTimer(lv_timer_t*) {
   portEXIT_CRITICAL(&snapshotMux);
   const bool demo = displayDemo.load();
   dashboard.setDemo(demo);
+  dashboard.setPhoneLinked(companion::phoneConnected());
   int page = requestedPage.exchange(-1);
   if (page >= 0) dashboard.page(page);
   unsigned clicks = buttonClicks.exchange(0);
@@ -280,10 +300,12 @@ extern "C" void app_main() {
     recorder.event("display_init_failed", 0, 0, true);
     return;
   }
-  bsp_display_brightness_set(35);
+  const int brightness = savedBrightness();
+  bsp_display_brightness_set(brightness);
   if (bsp_display_lock(5000) == ESP_OK) {
     displayStarted = nowMs();
     dashboard.create(false, retry);
+    dashboard.setBrightness(brightness, applyBrightness);
     auto* touch = bsp_display_get_input_dev();
     // Read CST9217 on a separate task: a heavy AMOLED frame must not lose swipe start points.
     touchReads = xQueueCreate(1, sizeof(esp_lcd_touch_handle_t));
