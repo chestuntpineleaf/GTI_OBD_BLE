@@ -4,12 +4,17 @@
 #include "recorder.hpp"
 #include "dashboard.hpp"
 #include "sound.hpp"
+#include "voice.hpp"
+#include "assistant_assets.hpp"
+#include "thermal_alert.hpp"
 #include "bsp/esp-bsp.h"
 #include "bsp/display.h"
 #include "nvs_flash.h"
 #include "esp_timer.h"
 #include "esp_task_wdt.h"
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
+#include "esp_system.h"
 #include "driver/gpio.h"
 #include "esp_lv_adapter_input.h"
 #include <atomic>
@@ -25,11 +30,30 @@ static uint64_t nowMs() {
 static BleLink ble;
 static Recorder recorder;
 static Dashboard dashboard;
+// One bounded recovery for a display-start failure. The guard survives esp_restart();
+// a successful UI creation clears it. Never spin in a display-driven reset loop.
+static RTC_NOINIT_ATTR uint32_t displayRetryGuard;
+static constexpr uint32_t DISPLAY_RETRY = 0x47544944;
+static void displayStartupFailed(const char* event) {
+  recorder.event(event, 0, 0, true);
+  if (displayRetryGuard != DISPLAY_RETRY) {
+    displayRetryGuard = DISPLAY_RETRY;
+    puts("GTI_UI display startup failed; one recovery restart");
+    vTaskDelay(pdMS_TO_TICKS(250));
+    esp_restart();
+  }
+  puts("GTI_UI display startup still unavailable; automatic restart exhausted");
+}
 static std::atomic<int> command{0};
 // USB-only, volatile display demonstration. Never feeds BLE or the trip recorder.
 static std::atomic<bool> displayDemo{false};
 static std::atomic<int> requestedPage{-1};
-static std::atomic<unsigned> buttonClicks{0};
+static std::atomic<int> buttonSteps{0};
+static std::atomic<int> requestedVoice{0}; // 1 = phone, 2 = local USB mic test
+static std::atomic<int> requestedFace{-2}; // USB preview: -2 means no change.
+static std::atomic<int> alertPreview{0};
+static std::atomic<bool> hotCoolant{false};
+static std::atomic<uint64_t> warmNoticeUntil{0};
 static std::atomic<int> swipeStep{0};
 static QueueHandle_t touchReads;
 static portMUX_TYPE touchMux = portMUX_INITIALIZER_UNLOCKED;
@@ -52,18 +76,14 @@ static void touchWorker(void*) {
     if (esp_lcd_touch_read_data(tp) != ESP_OK) continue;
     if (esp_lcd_touch_get_data(tp, &p, &count, 1) != ESP_OK) continue;
     if (count && !held) { startX = p.x; startY = p.y; consumed = false; }
-    if (count && held && !consumed) {
-      int dx = int(p.x) - startX, dy = int(p.y) - startY;
-      if (std::abs(dx) >= 32 && std::abs(dx) > std::abs(dy) * 3 / 2) {
-        consumed = true;
-        swipeStep.store(dx < 0 ? 1 : -1);
-        printf("GTI_TOUCH raw_swipe dx=%d dy=%d\n", dx, dy);
-      }
-    }
+    const int step = count && held && !consumed
+        ? Dashboard::swipeDirection(int(p.x) - startX, int(p.y) - startY) : 0;
+    if (step) consumed = true;
     held = count != 0;
     portENTER_CRITICAL(&touchMux);
     touchPoint = p; touchCount = count; touchConsumed = consumed;
     portEXIT_CRITICAL(&touchMux);
+    if (step) swipeStep.fetch_add(step);
     if (!held) consumed = false;
   }
 }
@@ -80,24 +100,42 @@ static esp_err_t cachedTouch(esp_lcd_touch_handle_t, esp_lcd_touch_point_data_t*
 }
 static void buttonWorker(void*) {
   // 1.75C schematic: conditioned PWR/SYS_OUT is GPIO3, high while pressed.
-  // Input only; do not change AXP2101 settings or its native long-hold action.
-  gpio_config_t cfg{};
-  cfg.pin_bit_mask = 1ULL << GPIO_NUM_3;
-  cfg.mode = GPIO_MODE_INPUT;
-  ESP_ERROR_CHECK(gpio_config(&cfg));
-  bool stable = gpio_get_level(GPIO_NUM_3), raw = stable;
-  uint64_t changed = nowMs(), pressed = 0;
+  // BOOT is active low on GPIO0; it retains its normal bootloader strap function.
+  struct Key {
+    gpio_num_t pin;
+    int active, step;
+    bool ready = false, raw = false, stable = false;
+    uint64_t changed = 0, pressed = 0;
+  };
+  Key keys[] = {{GPIO_NUM_3, 1, 1}, {GPIO_NUM_0, 0, -1}};
+  for (auto& key : keys) {
+    gpio_config_t cfg{};
+    cfg.pin_bit_mask = 1ULL << key.pin;
+    cfg.mode = GPIO_MODE_INPUT;
+    cfg.pull_up_en = key.active ? GPIO_PULLUP_DISABLE : GPIO_PULLUP_ENABLE;
+    key.ready = gpio_config(&cfg) == ESP_OK;
+    if (!key.ready) {
+      printf("GTI_BUTTON init_failed gpio=%d\n", int(key.pin));
+      continue;
+    }
+    key.raw = key.stable = gpio_get_level(key.pin) == key.active;
+  }
   for (;;) {
-    bool level = gpio_get_level(GPIO_NUM_3);
-    uint64_t now = nowMs();
-    if (level != raw) { raw = level; changed = now; }
-    if (raw != stable && now - changed >= 40) {
-      stable = raw;
-      if (stable) pressed = now;
-      else if (pressed && now - pressed < 800) {
-        buttonClicks.fetch_add(1);
-        puts("GTI_BUTTON short_press");
-        pressed = 0;
+    const uint64_t now = nowMs();
+    for (auto& key : keys) {
+      if (!key.ready) continue;
+      const bool down = gpio_get_level(key.pin) == key.active;
+      if (down != key.raw) { key.raw = down; key.changed = now; }
+      if (key.raw == key.stable || now - key.changed < 25) continue;
+      key.stable = key.raw;
+      if (key.stable) key.pressed = now;
+      else {
+        if (key.pressed) {
+          const uint64_t duration = now - key.pressed;
+          if (key.pin == GPIO_NUM_0 && duration >= 650) requestedVoice.store(1);
+          else if (duration < 800) buttonSteps.fetch_add(key.step);
+        }
+        key.pressed = 0;
       }
     }
     vTaskDelay(pdMS_TO_TICKS(10));
@@ -124,6 +162,15 @@ struct App : gti::EnginePort, BleSink {
     bool f = !strcmp(k, "request_timeout") || !strcmp(k, "recovery_budget_exhausted") ||
              !strcmp(k, "rebuild_gatt") || !strcmp(k, "tx_submit_failed");
     recorder.event(k, a, b, f);
+  }
+  void probeReply(uint8_t pid, const std::string& text) override {
+    for (size_t at = 0; at < text.size(); at += 200) {
+      size_t n = text.size() - at;
+      if (n > 200) n = 200;
+      recorder.bytes("direct_probe_reply", reinterpret_cast<const uint8_t*>(text.data() + at),
+                     n, uint32_t(at), pid);
+    }
+    recorder.event("direct_probe_reply_end", pid, uint32_t(text.size()));
   }
   void ready() override {
     engine.linkUp(nowMs());
@@ -188,6 +235,7 @@ static void worker(void*) {
   esp_task_wdt_add(nullptr);
   app.engine.start(nowMs());
   uint64_t lastRssi = 0, lastLog = 0, lastHealth = 0;
+  gti::ThermalAlert thermalAlert;
   while (true) {
     uint64_t now = nowMs();
     int cmd = command.exchange(0);
@@ -207,6 +255,17 @@ static void worker(void*) {
     }
     auto s = app.engine.snapshot(now);
     companion::tick(app.engine,s);
+    const unsigned limits = assistant_assets::limits();
+    auto thermalEvent = thermalAlert.update(s, limits & 255, limits >> 8);
+    hotCoolant.store(thermalAlert.highActive() && s.state == gti::State::Live
+        && gti::ThermalAlert::fresh(s.metrics[gti::Coolant], now, 8000));
+    if (thermalEvent != gti::ThermalEvent::None) {
+      const bool high = thermalEvent == gti::ThermalEvent::High;
+      if (!high) warmNoticeUntil.store(now + 4500);
+      else warmNoticeUntil.store(0);
+      sound::thermal(high);
+      recorder.event(high ? "coolant_high" : "coolant_warm", uint32_t(s.metrics[gti::Coolant].value));
+    }
     portENTER_CRITICAL(&snapshotMux);
     sharedSnapshot = s;
     portEXIT_CRITICAL(&snapshotMux);
@@ -248,14 +307,83 @@ static void uiTimer(lv_timer_t*) {
   dashboard.setPhoneLinked(companion::phoneConnected());
   dashboard.setVolume(sound::volume(), applyVolume);  // follows a USB "vol N" too
   int page = requestedPage.exchange(-1);
-  if (page >= 0) dashboard.page(page);
-  unsigned clicks = buttonClicks.exchange(0);
-  if (clicks) dashboard.page(dashboard.page() + int(clicks % Dashboard::PAGE_COUNT));
+  if (page >= 0) {
+    if (dashboard.booting()) { dashboard.skipBoot(); sound::stop(); }
+    dashboard.page(page);
+  }
+  const int buttonStep = buttonSteps.exchange(0);
+  if (buttonStep) {
+    if (dashboard.booting()) { dashboard.skipBoot(); sound::stop(); }
+    else dashboard.page(dashboard.page() + buttonStep);
+    printf("GTI_BUTTON %s page=%d step=%d\n", buttonStep > 0 ? "PWR" : "BOOT",
+           dashboard.page(), buttonStep);
+  }
   int swipe = swipeStep.exchange(0);
-  if (swipe && nowMs() - displayStarted >= 2000) {
+  if (swipe && !dashboard.booting()) {
     dashboard.page(dashboard.page() + swipe);
     printf("GTI_UI raw_swipe page=%d\n", dashboard.page());
   }
+  const int voiceRequest = requestedVoice.exchange(0);
+  static voice::State previousVoice = voice::State::Idle;
+  static uint64_t voiceChanged = 0;
+  if (voiceRequest && !dashboard.booting()) {
+    voiceChanged = tick;
+    voice::start(voiceRequest == 1 && companion::voiceReady(), voiceRequest == 2);
+  }
+  const auto voiceState = voice::state();
+  if (voiceState != previousVoice) {
+    previousVoice = voiceState;
+    voiceChanged = tick;
+    printf("GTI_VOICE state=%u\n", unsigned(voiceState));
+  }
+  Dashboard::Face face = Dashboard::FaceOff;
+  switch (voiceState) {
+    case voice::State::Listening: face = Dashboard::FaceListening; break;
+    case voice::State::Sending:
+    case voice::State::Thinking: face = Dashboard::FaceThinking; break;
+    case voice::State::Speaking: face = Dashboard::FaceSpeaking; break;
+    case voice::State::Done:
+      if (tick - voiceChanged < 1600) face = Dashboard::FaceIdle;
+      break;
+    default: break;
+  }
+  static int faceOverride = -1;
+  static uint64_t faceUntil = 0;
+  const int faceCommand = requestedFace.exchange(-2);
+  if (faceCommand != -2) { faceOverride = faceCommand; faceUntil = tick + 12000; }
+  if (faceOverride >= 0 && tick < faceUntil) face = Dashboard::Face(faceOverride);
+  const char* const voiceErrors[] = {"LINK PHONE / VOICE", "SET API ON PHONE", "MIC ERROR",
+                                    "VOICE LINK LOST", "AI UNAVAILABLE"};
+  const bool voiceFailed = voiceState >= voice::State::NoPhone && tick - voiceChanged < 3000;
+  dashboard.setVoice(voiceFailed && face == Dashboard::FaceOff
+      ? voiceErrors[unsigned(voiceState) - unsigned(voice::State::NoPhone)] : "");
+  static uint8_t* customFace = nullptr;
+  static Dashboard::Face cachedFace = Dashboard::FaceOff;
+  static uint32_t cachedVersion = 0;
+  static bool haveCustomFace = false;
+  if (face != Dashboard::FaceOff) {
+    const uint32_t version = assistant_assets::version(unsigned(face));
+    if (cachedFace != face || cachedVersion != version) {
+      cachedFace = face;
+      cachedVersion = version;
+      if (version && !customFace)
+        customFace = static_cast<uint8_t*>(heap_caps_malloc(assistant_assets::FaceBytes, MALLOC_CAP_SPIRAM));
+      haveCustomFace = version && assistant_assets::copy(unsigned(face), customFace, assistant_assets::FaceBytes)
+          == assistant_assets::FaceBytes;
+    }
+  }
+  dashboard.setAssistant(face, uint32_t(tick), haveCustomFace ? customFace : nullptr, cachedVersion);
+  static int preview = 0;
+  static uint64_t alertPreviewUntil = 0;
+  const int alertCommand = alertPreview.exchange(0);
+  if (alertCommand) { preview = alertCommand; alertPreviewUntil = tick + 4500; }
+  const bool testingAlert = tick < alertPreviewUntil;
+  const bool highAlert = hotCoolant.load() || (testingAlert && preview == 2);
+  const bool warmAlert = !highAlert && (tick < warmNoticeUntil.load() || (testingAlert && preview == 1));
+  const auto limits = assistant_assets::limits();
+  const int alertTemp = testingAlert ? (highAlert ? limits >> 8 : limits & 255)
+      : int(s.metrics[gti::Coolant].value);
+  dashboard.setThermalAlert(highAlert, warmAlert, alertTemp);
   if (demo) {
     const double wave = (1.0 + std::sin(nowMs() / 3000.0)) / 2.0;
     s = gti::Snapshot{};
@@ -273,9 +401,13 @@ static void uiTimer(lv_timer_t*) {
     const double tyre[4] = {2.4, 2.3, 2.4, 2.35};
     for (int i = 0; i < 4; i++) s.tyres[i] = {tyre[i] * 100, 28 + 4 * wave, s.now, true};
   }
-  // Milliseconds since the display started. Not clamped: the boot animation stops by itself at 2 s,
-  // and easing, pulses, peak fade and page slides need a clock that keeps running.
+  // Keep the animation clock running after the intro for gauge easing and status pulses.
   dashboard.update(s, uint32_t(nowMs() - displayStarted));
+  static bool introLogged = false;
+  if (!introLogged && !dashboard.booting()) {
+    printf("GTI_UI intro_done elapsed=%lu\n", (unsigned long)(nowMs() - displayStarted));
+    introLogged = true;
+  }
   // Page-aware polling: metrics on the visible page are read about 3x more often.
   app.engine.focus(dashboard.focusMask());
 }
@@ -294,6 +426,16 @@ static void console(void*) {
         requestedPage.store(line[5] - '0');
       else if (!strcmp(line, "chime")) { sound::chime(); printf("GTI_SOUND chime requested volume=%d\n", sound::volume()); }
       else if (!strcmp(line, "beep")) { sound::beep(); printf("GTI_SOUND beep requested volume=%d\n", sound::volume()); }
+      else if (!strcmp(line, "voice")) requestedVoice.store(1);
+      else if (!strcmp(line, "mic")) requestedVoice.store(2);
+      else if (strlen(line) == 6 && !strncmp(line, "face ", 5) && line[5] >= '0' && line[5] <= '3')
+        requestedFace.store(line[5] - '0');
+      else if (!strcmp(line, "face off")) requestedFace.store(-1);
+      else if (!strcmp(line, "alert warm") || !strcmp(line, "alert high")) {
+        const bool high = line[6] == 'h';
+        sound::thermal(high);
+        alertPreview.store(high ? 2 : 1);
+      }
       else if (!strncmp(line, "vol ", 4) && line[4] >= '0' && line[4] <= '9') {
         // Volume test from USB: "vol 30" sets, saves and plays the chime (SETUP follows it).
         const int v = std::clamp(atoi(line + 4), 0, 100);
@@ -303,7 +445,7 @@ static void console(void*) {
         printf("GTI_SOUND volume=%d saved%s\n", v, v ? "" : " (off)");
       }
       else
-        puts("GTI commands: reconnect | logs | demo on/off | page 0..5 | chime | beep | vol 0..100");
+        puts("GTI commands: reconnect | logs | demo on/off | page 0..4 | chime | beep | mic | voice | face 0..3/off | alert warm/high | vol 0..100");
     } else {
       clearerr(stdin);
       vTaskDelay(pdMS_TO_TICKS(100));
@@ -311,27 +453,30 @@ static void console(void*) {
   }
 }
 extern "C" void app_main() {
+  if (esp_reset_reason() != ESP_RST_SW) displayRetryGuard = 0;
   // Never erase NVS automatically on an initialization failure.
   ESP_ERROR_CHECK(nvs_flash_init());
   if (!recorder.init()) {
     puts("GTI logger initialization failed");
     return;
   }
+  assistant_assets::start();
   if (xTaskCreate(worker, "gti_obd", 8192, nullptr, 5, nullptr) != pdPASS) {
     recorder.event("worker_create_failed", 0, 0, true);
     return;
   }
   lv_display_t* display = bsp_display_start();
   if (!display) {
-    recorder.event("display_init_failed", 0, 0, true);
+    displayStartupFailed("display_init_failed");
     return;
   }
   const int brightness = savedBrightness();
-  bsp_display_brightness_set(brightness);
   const int volume = savedVolume();
   sound::setVolume(volume);
+  bool uiReady = false;
   if (bsp_display_lock(5000) == ESP_OK) {
-    displayStarted = nowMs();
+    // Serialize this LCD command with the adapter's initial screen flush.
+    bsp_display_brightness_set(brightness);
     dashboard.create(false, retry);
     dashboard.setBrightness(brightness, applyBrightness);
     dashboard.setVolume(volume, applyVolume);
@@ -345,20 +490,20 @@ extern "C" void app_main() {
       callbacks.user_ctx = touch;
       ESP_ERROR_CHECK(esp_lv_adapter_set_touch_callbacks(touch, &callbacks));
     } else dashboard.attachInput(touch);
-    if (touch) lv_indev_add_event_cb(touch, [](lv_event_t* e) {
-      auto code = lv_event_get_code(e);
-      if (code != LV_EVENT_PRESSED && code != LV_EVENT_RELEASED) return;
-      lv_point_t point{};
-      lv_indev_get_point(static_cast<lv_indev_t*>(lv_event_get_target(e)), &point);
-      printf("GTI_TOUCH event=%d x=%ld y=%ld\n", int(code), long(point.x), long(point.y));
-    }, LV_EVENT_ALL, nullptr);
+    // Start the animation clock only after page creation/touch setup. Otherwise the
+    // initial scene is skipped and audio trails the picture by the UI setup duration.
+    displayStarted = nowMs();
+    printf("GTI_UI intro_start ms=%llu\n", (unsigned long long)displayStarted);
     dashboard.update(gti::Snapshot{}, 0);
     lv_timer_create(uiTimer, 33, nullptr);
+    displayRetryGuard = 0;
+    uiReady = true;
     bsp_display_unlock();
-  } else
-    recorder.event("display_lock_failed", 0, 0, true);
+  } else {
+    displayStartupFailed("display_lock_failed");
+  }
   xTaskCreate(console, "gti_console", 4096, nullptr, 1, nullptr);
   xTaskCreate(buttonWorker, "gti_button", 2048, nullptr, 2, nullptr);
   // Boot chime on its own task, once the screen is up; an audio failure only logs a line.
-  sound::start(volume, true);
+  sound::start(volume, uiReady);
 }

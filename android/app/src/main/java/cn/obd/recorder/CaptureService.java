@@ -20,6 +20,9 @@ import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Intent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -35,6 +38,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * ESP32 companion client. Never connects to, or sends a command to, the OBD adapter.
@@ -42,11 +46,14 @@ import java.util.UUID;
  */
 public final class CaptureService extends Service {
     public static final String WATCH = "watch", STOP = "stop", RETRY = "retry", UI_STATE = "ui_state", CONFIG = "config";
+    public static final String VOICE_PAIR = "voice_pair", VOICE_LOCATION = "voice_location", VOICE_TEST = "voice_test";
+    public static final String VOICE_ASSET = "voice_asset";
     static final UUID SERVICE = UUID.fromString("c0de0001-4754-4900-8000-000000000001"),
             CFG = UUID.fromString("c0de0002-4754-4900-8000-000000000001"),
             DATA = UUID.fromString("c0de0003-4754-4900-8000-000000000001"),
             // Optional: firmware 0.3+ takes the phone's wall time so its trip files are named by day.
             TIME = UUID.fromString("c0de0004-4754-4900-8000-000000000001"),
+            VOICE = UUID.fromString("c0de0005-4754-4900-8000-000000000001"),
             CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private static final long GATT_TIMEOUT_MS = 12000, SILENT_MS = 10000, RSSI_EVERY_MS = 5000, CONFIG_TIMEOUT_MS = 5000;
 
@@ -59,7 +66,22 @@ public final class CaptureService extends Service {
     private Handler h;
     private BluetoothAdapter adapter;
     private BluetoothGatt gatt;
-    private BluetoothGattCharacteristic cfg, timeChr;
+    private BluetoothGattCharacteristic cfg, timeChr, voiceChr;
+    private enum VoiceSetup { IDLE, PAIR, MTU, SUBSCRIBE, ENABLE }
+    private VoiceSetup voiceSetup = VoiceSetup.IDLE;
+    private boolean voiceAttempted, voiceReady;
+    private VoiceAssistant voice;
+    private VoiceLocation voiceLocation;
+    private int voiceMtu;
+    private int voiceCaps;
+    private VoicePlayback voicePlayback;
+    private Consumer<Boolean> playbackComplete;
+    private boolean playbackWriting;
+    private long playbackAt;
+    private AssetTransfer assetTransfer;
+    private boolean assetWriting, assetPreview;
+    private int assetSequence, assetAck = -1;
+    private byte[] pendingAsset;
     private boolean timeSent, logPaused;
     private SessionLog log;
     private boolean running, scanning, busy, ready;
@@ -76,6 +98,11 @@ public final class CaptureService extends Service {
         thread = new HandlerThread("gti-companion");
         thread.start();
         h = new Handler(thread.getLooper());
+        voiceLocation = new VoiceLocation(this);
+        voice = new VoiceAssistant(this, h, voiceLocation);
+        IntentFilter bonds = new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(bondChanges, bonds, Context.RECEIVER_EXPORTED);
+        else registerReceiver(bondChanges, bonds);
         BluetoothManager m = getSystemService(BluetoothManager.class);
         adapter = m == null ? null : m.getAdapter();
         getSystemService(NotificationManager.class).createNotificationChannel(
@@ -87,14 +114,22 @@ public final class CaptureService extends Service {
     @Override public int onStartCommand(Intent i, int flags, int id) {
         if (i == null) return START_NOT_STICKY;
         final String a = i.getAction();
-        if (WATCH.equals(a)) {
+        if (WATCH.equals(a) || VOICE_LOCATION.equals(a)) {
             Notification n = new Notification.Builder(this, "capture")
                     .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                     .setContentTitle(getString(R.string.notify_title))
                     .setContentText(getString(R.string.notify_text))
                     .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
                     .build();
-            startForeground(26, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            final int connected = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+            boolean location = VoiceLocation.enabled(this);
+            try { startForeground(26, n, connected | (location ? ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION : 0)); }
+            catch (SecurityException e) {
+                if (!location) throw e;
+                startForeground(26, n, connected);
+                location = false;
+            }
+            voiceLocation.update(location);
             h.post(this::start);
         } else {
             final boolean foreground = i.getBooleanExtra("foreground", false);
@@ -102,6 +137,13 @@ public final class CaptureService extends Service {
                 if (STOP.equals(a)) stop("user_stop");
                 else if (RETRY.equals(a)) retry("manual_retry");
                 else if (CONFIG.equals(a)) sendConfig();
+                else if (VOICE_PAIR.equals(a)) pairVoice();
+                else if (VOICE_TEST.equals(a)) {
+                    BluetoothGatt connection = gatt;
+                    voice.testOutput((audio, done) -> startPlayback(connection, 0, audio, done, now() + 2500));
+                }
+                else if (VOICE_ASSET.equals(a))
+                    startAsset(i.getIntExtra("slot", -1), i.getByteArrayExtra("data"), i.getBooleanExtra("preview", false));
                 else if (UI_STATE.equals(a)) event("ui_visibility", "foreground", foreground);
             });
         }
@@ -173,7 +215,12 @@ public final class CaptureService extends Service {
             if (!running) return;
             long t = now();
             try {
-                if (deadline > 0 && t > deadline) retry("gatt_timeout");
+                if (deadline > 0 && t > deadline) {
+                    if (voiceSetup != VoiceSetup.IDLE) finishVoiceSetup(false);
+                    else if (playbackWriting) finishPlayback(false);
+                    else if (assetWriting) finishAsset(-1);
+                    else retry("gatt_timeout");
+                }
                 else if (ready && t - lastRx > SILENT_MS) retry("companion_silent");
                 else if (gatt == null && !scanning && t >= nextScan) scan();
                 else if (ready && t >= nextRssi && !busy) { nextRssi = t + RSSI_EVERY_MS; gatt.readRemoteRssi(); }
@@ -231,6 +278,7 @@ public final class CaptureService extends Service {
         }
         boolean wasReady = ready;
         cfg = null; timeChr = null; timeSent = false; busy = false; expected = null; deadline = 0; ready = false;
+        resetVoice();
         reconnects++;
         long wait = Math.min(30000, 1000L << Math.min(retries++, 5));
         nextScan = now() + wait;
@@ -274,6 +322,7 @@ public final class CaptureService extends Service {
                 BluetoothGattService s = g.getService(SERVICE);
                 cfg = s == null ? null : s.getCharacteristic(CFG);
                 timeChr = s == null ? null : s.getCharacteristic(TIME);
+                voiceChr = s == null ? null : s.getCharacteristic(VOICE);
                 BluetoothGattCharacteristic data = s == null ? null : s.getCharacteristic(DATA);
                 if (cfg == null || data == null || !g.setCharacteristicNotification(data, true)) { retry("missing_companion_service"); return; }
                 BluetoothGattDescriptor d = data.getDescriptor(CCCD);
@@ -285,6 +334,14 @@ public final class CaptureService extends Service {
         @Override public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
             h.post(() -> {
                 if (g != gatt) return;
+                if (VOICE.equals(d.getCharacteristic().getUuid())) {
+                    if (voiceSetup != VoiceSetup.SUBSCRIBE) return;
+                    if (status != 0) { finishVoiceSetup(false); return; }
+                    voiceSetup = VoiceSetup.ENABLE;
+                    deadline = now() + 35000;
+                    if (!writeVoice(g, 0, 0)) finishVoiceSetup(false);
+                    return;
+                }
                 event("descriptor_write_result", "status", status);
                 if (status != 0) { retry("subscribe_failed"); return; }
                 ready = true; lastRx = now(); deadline = 0; retries = 0; nextRssi = now() + 1000;
@@ -297,15 +354,69 @@ public final class CaptureService extends Service {
 
         @Override public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] b) {
             final byte[] copy = b.clone();
-            h.post(() -> { if (g == gatt && DATA.equals(c.getUuid())) receive(copy); });
+            h.post(() -> {
+                if (g != gatt) return;
+                if (DATA.equals(c.getUuid())) receive(copy);
+                else if (VOICE.equals(c.getUuid()) && copy.length >= 2) {
+                    if (copy[0] == 15 && copy.length == 2) { voiceCaps = copy[1] & 255; return; }
+                    if (!voiceReady) return;
+                    final int id = copy[1] & 255;
+                    if (copy[0] == 7 && copy.length == 3) {
+                        if (voicePlayback != null && voicePlayback.id == id) {
+                            if (copy[2] == 1) {
+                                voice.boardSpeaking();
+                                android.util.Log.i("GTI_VOICE", "downlink first_audio_ms=" + (now() - playbackAt));
+                            } else finishPlayback(copy[2] == 2);
+                        }
+                    } else if (copy[0] == 14 && copy.length == 4) {
+                        if (assetTransfer != null && assetTransfer.id == id && assetTransfer.slot == (copy[2] & 255)) {
+                            assetAck = copy[3] & 255;
+                            if (!assetWriting) finishAsset(assetAck);
+                        }
+                    } else {
+                        voice.packet(copy, result -> replyVoice(g, id, result, now() + 3000),
+                                (audio, done) -> startPlayback(g, id, audio, done, now() + 2000));
+                    }
+                }
+            });
+        }
+
+        @Override public void onMtuChanged(BluetoothGatt g, int mtu, int status) {
+            h.post(() -> {
+                if (g != gatt || voiceSetup != VoiceSetup.MTU) return;
+                if (status != 0 || mtu < 67 || !g.setCharacteristicNotification(voiceChr, true)) {
+                    finishVoiceSetup(false);
+                    return;
+                }
+                voiceMtu = mtu;
+                voiceSetup = VoiceSetup.SUBSCRIBE;
+                deadline = now() + CONFIG_TIMEOUT_MS;
+                BluetoothGattDescriptor d = voiceChr.getDescriptor(CCCD);
+                if (d == null || g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) != BluetoothStatusCodes.SUCCESS)
+                    finishVoiceSetup(false);
+            });
         }
 
         @Override public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic c, int status) {
             h.post(() -> {
                 if (g != gatt) return;
+                if (VOICE.equals(c.getUuid())) {
+                    if (voiceSetup == VoiceSetup.ENABLE) finishVoiceSetup(status == 0);
+                    else if (playbackWriting) {
+                        if (status == 0) writePlayback();
+                        else finishPlayback(false);
+                    }
+                    else if (assetWriting) {
+                        if (status == 0) writeAsset();
+                        else finishAsset(-1);
+                    }
+                    else if (voiceReady) { busy = false; deadline = 0; }
+                    return;
+                }
                 if (TIME.equals(c.getUuid())) {
                     busy = false; deadline = 0;
                     event("time_sync", "ok", status == 0);
+                    prepareVoice();
                     return;
                 }
                 if (status != 0) {
@@ -360,7 +471,8 @@ public final class CaptureService extends Service {
 
     /** Once per connection, after the config read: give the board the wall time (older boards lack 0004). */
     private void sendTime() {
-        if (timeChr == null || timeSent || busy || gatt == null) return;
+        if (timeSent || busy || gatt == null) return;
+        if (timeChr == null) { prepareVoice(); return; }
         timeSent = true;
         byte[] t = CompanionProtocol.time(System.currentTimeMillis(), java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000);
         busy = true;
@@ -368,7 +480,200 @@ public final class CaptureService extends Service {
         if (gatt.writeCharacteristic(timeChr, t, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) != BluetoothStatusCodes.SUCCESS) {
             busy = false; deadline = 0;
             event("time_sync", "ok", false);
+            prepareVoice();
         }
+    }
+
+    private void prepareVoice() {
+        if (voiceChr == null || voiceAttempted || busy || gatt == null) return;
+        voiceAttempted = true;
+        if (gatt.getDevice().getBondState() != BluetoothDevice.BOND_BONDED) {
+            voice.pairingNeeded();
+            return;
+        }
+        startVoiceMtu();
+    }
+
+    private void pairVoice() {
+        if (!ready || busy || voiceChr == null || gatt == null) return;
+        if (voiceReady) { voice.linked(true); return; }
+        BluetoothDevice device = gatt.getDevice();
+        if (device.getBondState() == BluetoothDevice.BOND_BONDED) {
+            startVoiceMtu();
+            return;
+        }
+        voiceSetup = VoiceSetup.PAIR;
+        busy = true;
+        deadline = now() + 35000;
+        voice.pairingNeeded();
+        if (device.getBondState() == BluetoothDevice.BOND_NONE && !device.createBond()) finishVoiceSetup(false);
+    }
+
+    private final BroadcastReceiver bondChanges = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(intent.getAction())) return;
+            BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+            int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR);
+            h.post(() -> {
+                if (device == null || gatt == null || voiceSetup != VoiceSetup.PAIR || !device.equals(gatt.getDevice())) return;
+                // Confirm the state through Bluetooth before acting on the system broadcast.
+                if (state == BluetoothDevice.BOND_BONDED && device.getBondState() == state) startVoiceMtu();
+                else if (state == BluetoothDevice.BOND_NONE && device.getBondState() == state) finishVoiceSetup(false);
+            });
+        }
+    };
+
+    private void startVoiceMtu() {
+        voiceSetup = VoiceSetup.MTU;
+        busy = true;
+        deadline = now() + CONFIG_TIMEOUT_MS;
+        if (!gatt.requestMtu(247)) finishVoiceSetup(false);
+    }
+
+    private void finishVoiceSetup(boolean ok) {
+        voiceReady = ok;
+        voiceSetup = VoiceSetup.IDLE;
+        busy = false;
+        deadline = 0;
+        voice.linked(ok);
+        event("voice_link", "ready", ok);
+    }
+
+    private boolean writeVoice(BluetoothGatt g, int id, int result) {
+        byte[] packet = {1, (byte) id, (byte) result};
+        return g.writeCharacteristic(voiceChr, packet, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                == BluetoothStatusCodes.SUCCESS;
+    }
+
+    private void replyVoice(BluetoothGatt g, int id, int result, long until) {
+        if (g != gatt || !voiceReady || now() > until) return;
+        if (busy || !writeVoice(g, id, result)) {
+            h.postDelayed(() -> replyVoice(g, id, result, until), 100);
+            return;
+        }
+        busy = true;
+        deadline = now() + CONFIG_TIMEOUT_MS;
+    }
+
+    private void startPlayback(BluetoothGatt g, int id, byte[] audio, Consumer<Boolean> done, long until) {
+        if (g != gatt || !voiceReady || voicePlayback != null || now() > until) { done.accept(false); return; }
+        if (busy) {
+            h.postDelayed(() -> startPlayback(g, id, audio, done, until), 100);
+            return;
+        }
+        try { voicePlayback = new VoicePlayback(id, audio, voiceMtu, (voiceCaps & 1) != 0); }
+        catch (IllegalArgumentException e) { done.accept(false); return; }
+        VoicePlayback transfer = voicePlayback;
+        playbackComplete = done;
+        playbackAt = now();
+        g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
+        h.postDelayed(() -> { if (voicePlayback == transfer) finishPlayback(false); }, 55000);
+        writePlayback();
+    }
+
+    private void writePlayback() {
+        byte[] packet = voicePlayback.next();
+        if (packet == null) {
+            playbackWriting = false;
+            busy = false;
+            deadline = 0;
+            VoicePlayback transfer = voicePlayback;
+            if (gatt != null) gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED);
+            h.postDelayed(() -> { if (voicePlayback == transfer) finishPlayback(false); }, 24000);
+            return; // The board sends its playback result on the notify channel.
+        }
+        playbackWriting = busy = true;
+        deadline = now() + 2500;
+        if (gatt.writeCharacteristic(voiceChr, packet, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                != BluetoothStatusCodes.SUCCESS) finishPlayback(false);
+    }
+
+    private void finishPlayback(boolean ok) {
+        if (playbackWriting) {
+            busy = false; deadline = 0;
+            if (gatt != null) gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED);
+        }
+        playbackWriting = false;
+        voicePlayback = null;
+        Consumer<Boolean> completion = playbackComplete;
+        playbackComplete = null;
+        if (completion != null) completion.accept(ok);
+    }
+
+    private void startAsset(int slot, byte[] data, boolean preview) {
+        if (gatt == null || !voiceReady || (voiceCaps & 2) == 0) {
+            assetFeedback("请连接已更新的圆屏");
+            return;
+        }
+        if (busy || assetTransfer != null || voicePlayback != null) {
+            assetFeedback("语音连接正忙，请稍后重试");
+            return;
+        }
+        try {
+            assetSequence = assetSequence % 255 + 1;
+            assetTransfer = new AssetTransfer(assetSequence, slot, data == null ? new byte[0] : data, voiceMtu, preview);
+        } catch (IllegalArgumentException e) { assetFeedback("素材格式或大小不支持"); return; }
+        pendingAsset = data;
+        assetPreview = preview;
+        assetAck = -1;
+        AssetTransfer transfer = assetTransfer;
+        gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
+        h.postDelayed(() -> { if (assetTransfer == transfer) finishAsset(-1); }, 50000);
+        assetFeedback(preview ? "正在请求圆屏试听" : "正在发往圆屏");
+        writeAsset();
+    }
+
+    private void writeAsset() {
+        byte[] packet = assetTransfer.next();
+        if (packet == null) {
+            assetWriting = false;
+            busy = false;
+            deadline = 0;
+            if (gatt != null) gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED);
+            if (assetAck >= 0) finishAsset(assetAck);
+            else {
+                AssetTransfer transfer = assetTransfer;
+                h.postDelayed(() -> { if (assetTransfer == transfer) finishAsset(-1); }, 9000);
+            }
+            return;
+        }
+        assetWriting = busy = true;
+        deadline = now() + 2500;
+        if (gatt.writeCharacteristic(voiceChr, packet, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                != BluetoothStatusCodes.SUCCESS) finishAsset(-1);
+    }
+
+    private void finishAsset(int result) {
+        AssetTransfer transfer = assetTransfer;
+        if (transfer == null) return;
+        if (assetWriting) {
+            busy = false; deadline = 0;
+            if (gatt != null) gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED);
+        }
+        assetWriting = false;
+        assetTransfer = null;
+        if (result == 0 && !assetPreview) VoiceMedia.recordSaved(this, transfer.slot, pendingAsset);
+        assetFeedback(result == 0 ? (assetPreview ? "圆屏已接收试听指令" : "已保存到圆屏")
+                : result == 1 ? "圆屏存储暂不可用或空间不足" : result == 2 ? "圆屏校验未通过"
+                : result == 3 ? "圆屏音量为零" : "传输没有完成，请重试");
+        pendingAsset = null;
+    }
+
+    private void assetFeedback(String text) {
+        new Handler(getMainLooper()).post(() -> android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show());
+    }
+
+    private void resetVoice() {
+        if (voiceAttempted || voiceReady) voice.linked(false);
+        voice.reset();
+        finishAsset(-1);
+        finishPlayback(false);
+        voiceChr = null;
+        voiceSetup = VoiceSetup.IDLE;
+        voiceAttempted = false;
+        voiceReady = false;
+        voiceMtu = 0;
+        voiceCaps = 0;
     }
 
     private void sendConfig() {
@@ -413,7 +718,8 @@ public final class CaptureService extends Service {
         final float value = s.value;
         final long at = fresh ? now() - s.age : 0;
         final boolean newReading = isNew;
-        store.post(() -> store.sample(pid, value, flags, at, newReading));
+        final long epoch = s.epoch;
+        store.post(() -> store.sampleFromBoard(pid, value, flags, at, newReading, epoch));
     }
 
     private static String unit(int pid) {
@@ -428,6 +734,7 @@ public final class CaptureService extends Service {
         event("session_end", "reason", why);
         stopScan();
         if (gatt != null) { try { gatt.close(); } catch (Exception ignored) { } gatt = null; }
+        resetVoice();
         try { if (log != null) { log.close(); log = null; } } catch (Exception ignored) { }
         ready = false;
         store.post(() -> store.running(false));
@@ -437,7 +744,9 @@ public final class CaptureService extends Service {
 
     @Override public void onDestroy() {
         alive = false;
-        if (h != null) h.post(() -> { stop("service_destroyed"); thread.quitSafely(); });
+        voiceLocation.update(false);
+        unregisterReceiver(bondChanges);
+        if (h != null) h.post(() -> { stop("service_destroyed"); voice.close(); thread.quitSafely(); });
         super.onDestroy();
     }
 }

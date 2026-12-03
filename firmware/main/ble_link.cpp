@@ -21,12 +21,15 @@ void BleLink::enqueue(const Event& e) {
   if (xQueueSend(self_->queue_, &e, 0) != pdTRUE)
     self_->dropped_++;
 }
+extern "C" void ble_store_config_init(void);
+
 void BleLink::host(void*) {
   nimble_port_run();
   nimble_port_freertos_deinit();
 }
 void BleLink::sync() {
   self_->synced_ = true;
+  ble_att_set_preferred_mtu(247);
   companion::advertise();
 }
 void BleLink::reset(int reason) {
@@ -47,9 +50,14 @@ bool BleLink::init(BleSink& s) {
   if(!companion::init())return false;
   ble_hs_cfg.sync_cb = sync;
   ble_hs_cfg.reset_cb = reset;
-  // No automatic pairing, passkey acceptance, or deletion of peer bonds.
+  // Only the phone's voice characteristic requires encryption. The iCar client
+  // never initiates pairing and still rejects passkey requests.
   ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
-  ble_hs_cfg.sm_bonding = 0;
+  ble_hs_cfg.sm_bonding = 1;
+  ble_hs_cfg.sm_sc = 1;
+  ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+  ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+  ble_store_config_init();
   nimble_port_freertos_init(host);
   return true;
 }

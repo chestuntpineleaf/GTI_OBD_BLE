@@ -93,9 +93,14 @@ public final class TelemetryStore {
 
     /** A sample notification. isNew is false for a re-sent board sample (same epoch and board time). */
     public void sample(int pid, float value, int flags, long sampledAt, boolean isNew) {
+        sampleFromBoard(pid, value, flags, sampledAt, isNew, -1);
+    }
+
+    public void sampleFromBoard(int pid, float value, int flags, long sampledAt, boolean isNew, long epoch) {
         int i = Metrics.indexOfPid(pid);
         if (i < 0) return;
         MetricState m = metrics[i];
+        m.epoch = epoch;
         m.support = flags >> 1;
         if ((flags & 1) == 0) m.invalidate();
         else {
@@ -111,7 +116,8 @@ public final class TelemetryStore {
         boost.support = map.support == MetricState.SUPPORT_UNSUPPORTED || baro.support == MetricState.SUPPORT_UNSUPPORTED
                 ? MetricState.SUPPORT_UNSUPPORTED : MetricState.SUPPORT_CONFIRMED;
         // Both inputs must be valid and close in time; display freshness is checked against "now" by the reader.
-        boolean paired = map.valid && baro.valid && Math.abs(map.at - baro.at) <= Metrics.BOOST.staleMs;
+        boolean paired = map.valid && baro.valid && map.epoch == baro.epoch && Math.abs(map.at - baro.at) <= Metrics.BOOST.staleMs;
+        boost.epoch = paired ? map.epoch : -1;
         if (paired) boost.accept((map.value - baro.value) / 100.0, Math.min(map.at, baro.at), addPoint);
         else boost.invalidate();
     }

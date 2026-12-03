@@ -55,11 +55,10 @@ static void drawTach(lv_obj_t* p, lv_obj_t*& arc_out, lv_obj_t*& ring_out,
 void Dashboard::buildRpm() {
   auto* p = pages_[RPM];
   drawTach(p, mainArc_, shiftRing_, ticks_);
-  logo(p, 184, 81, 0.60f, 0, LOGO_DIAL);
-  rpmNum_ = text(p, "--", 233, 147, &gti_digits_84);
-  text(p, "R P M", 233, 236, &lv_font_montserrat_16, MUTED);
-  speedNum_ = text(p, "--", 233, 256, &lv_font_montserrat_40);
-  text(p, "km/h", 233, 299, &lv_font_montserrat_16, MUTED);
+  rpmNum_ = text(p, "--", 233, 143, &gti_digits_96);
+  text(p, "RPM", 233, 225, &lv_font_montserrat_28, MUTED);
+  speedNum_ = text(p, "--", 233, 270, &gti_digits_48);
+  text(p, "km/h", 233, 313, &lv_font_montserrat_24, MUTED);
   buildGap(p, boostGap_, false, "BOOST");
   buildGap(p, oilGap_, true, "OIL °C");
 }
@@ -118,6 +117,10 @@ void Dashboard::updateRpm(const gti::Snapshot& s, uint32_t bootMs) {
   if (s.boost.valid) {
     snprintf(b, sizeof(b), "%.2f", s.boost.value);   // bar; a minus sign marks vacuum
     renderGap(boostGap_, b, (s.boost.value + 1.0) / 2.5, boostColor(s.boost.value), "BOOST");
+  } else if (showAbsLoad(s)) {
+    const double load = s.metrics[gti::AbsoluteLoad].value;
+    snprintf(b, sizeof(b), "%.0f", load);
+    renderGap(boostGap_, b, load / ABS_LOAD_SCALE, COLD, "LOAD %");
   } else {
     renderGap(boostGap_, "--", -1, WHITE, s.boost.support == gti::Support::Unsupported ? "NO MAP" : "BOOST");
   }

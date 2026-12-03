@@ -124,7 +124,8 @@ void Engine::linkUp(uint64_t now) {
   baselineValues_ = 0;
   lastDiscovery_ = 0;
   for (size_t i = 0; i < MetricCount; i++)
-    snap_.metrics[i].support = i <= Coolant ? Support::Observed : Support::Unknown;
+    snap_.metrics[i].support = (directConfirmed_ & (1u << i)) ? Support::Confirmed :
+                              i <= Coolant ? Support::Observed : Support::Unknown;
   initializing_ = elm_; initStep_=0;
   port_.event("link_ready", snap_.epoch);
   if (snap_.intent)
@@ -189,6 +190,10 @@ void Engine::transportFault(uint64_t now, const char* why) {
 }
 void Engine::timeout() {
   uint8_t p = pending_.pid;
+  if (pending_.directProbe) {
+    if (!elmBuffer_.text().empty()) port_.probeReply(p, elmBuffer_.text());
+    port_.event("direct_probe_timeout", p);
+  }
   pending_.active = false;
   snap_.timeouts++;
   port_.event("request_timeout", pending_.seq, p);
@@ -240,6 +245,10 @@ int Engine::discovery() {
 }
 void Engine::updateCapabilities() {
   for (int i = Oil; i < MetricCount; i++) {
+    // A matched response is stronger evidence than an absent support bit. Never erase it
+    // when a later capability group arrives; repeated read failures still suppress the PID.
+    if ((directConfirmed_ & (1u << i)) || snap_.metrics[i].valid ||
+        snap_.metrics[i].support == Support::Suppressed) continue;
     uint8_t p = PIDS[i];
     int group = (p - 1) / 32;
     bool unreachable = false;
@@ -253,6 +262,18 @@ void Engine::updateCapabilities() {
                                      ? Support::Confirmed
                                      : Support::Unsupported;
   }
+}
+int Engine::directProbe() const {
+  const auto& rpm = snap_.metrics[RPM];
+  if (!elm_ || !extensions_ || baselineValues_ < 3 || !rpm.valid || rpm.value <= 0 ||
+      now_ - rpm.at > STALE[RPM]) return -1;
+  // Only the two requested, standard Mode 01 measurements. No PID sweep or ECU writes.
+  for (int k = 0; k < 2; k++) {
+    int i = k == 0 ? MAP : Oil;
+    if ((config_.mask & (1u << i)) && snap_.metrics[i].support == Support::Unsupported &&
+        directTries_[k] < 2 && now_ >= directDue_[k]) return i;
+  }
+  return -1;
 }
 bool Engine::schedulable(int i) const {
   if(!elm_ && i>=10)return false;
@@ -293,7 +314,7 @@ int Engine::chooseMetric() {
   return best;
 }
 void Engine::focus(uint32_t mask) { focus_.store(mask & ((1u << MetricCount) - 1), std::memory_order_relaxed); }
-void Engine::sendPid(uint8_t p) {
+void Engine::sendPid(uint8_t p, bool directProbe) {
   uint8_t buf[32];
   uint8_t seq = sequence_++;
   size_t n = elm_ ? size_t(std::snprintf(reinterpret_cast<char*>(buf),sizeof(buf),"01%02X\r",p)) : buildRead(seq, p, buf, sizeof(buf));
@@ -302,7 +323,7 @@ void Engine::sendPid(uint8_t p) {
     giveUp();
     return;
   }
-  pending_ = {true, seq, p, now_, now_ + (elm_ ? 10000 : 5000)};
+  pending_ = {true, seq, p, now_, now_ + (elm_ ? 10000 : 5000), directProbe};
   lastSend_ = now_;
   nextSend_ = now_ + (elm_ ? config_.interval : 1000);
   snap_.pendingPid = p;
@@ -338,6 +359,18 @@ void Engine::tick(uint64_t now) {
     capTries_[d / 32]++;
     lastDiscovery_ = 0;
     sendPid(uint8_t(d));
+    return;
+  }
+  int probe = directProbe();
+  if (probe >= 0 && lastDiscovery_ >= 4) {
+    int k = probe == MAP ? 0 : 1;
+    directTries_[k]++;
+    directDue_[k] = now + 60000;
+    lastDiscovery_ = 0;
+    lastReq_[probe] = now;
+    due_[probe] = now + uint64_t(period(probe));
+    port_.event("direct_probe_start", PIDS[probe], directTries_[k]);
+    sendPid(PIDS[probe], true);
     return;
   }
   int i = chooseMetric();
@@ -386,6 +419,11 @@ void Engine::frame(const Frame& f) {
 }
 void Engine::acceptValue(uint8_t p,double value,uint32_t bits){
   uint32_t latency = uint32_t(now_ - pending_.sent);
+  if (pending_.directProbe) {
+    int i = indexOf(p);
+    if (i >= 0) directConfirmed_ |= 1u << i;
+    port_.event("direct_probe_valid", p, latency);
+  }
   pending_ = {};
   if (p == 0 || p == 0x20 || p == 0x40) {
     capabilities_[p / 32] = bits;
@@ -428,13 +466,23 @@ void Engine::sendInit(){
 }
 void Engine::elmPrompt(){
  if(!pending_.active||!snap_.linked||now_>pending_.deadline){snap_.late++;return;}
- if(elmBuffer_.overflow()){transportFault(now_,"elm_overflow");return;}
+ if(elmBuffer_.overflow()){
+  if(pending_.directProbe){
+   port_.probeReply(pending_.pid, elmBuffer_.text());
+   port_.event("direct_probe_overflow", pending_.pid);
+  }
+  transportFault(now_,"elm_overflow");return;
+ }
  if(initializing_){
   if(!elmInitOK(elmBuffer_.text(),initStep_)){transportFault(now_,"elm_init_rejected");return;}
   pending_={};if(++initStep_==sizeof(INIT)/sizeof(*INIT)){initializing_=false;port_.event("elm_initialized");}return;
  }
  double value=0;uint32_t bits=0;uint8_t p=pending_.pid;
+ if(pending_.directProbe) port_.probeReply(p, elmBuffer_.text());
  if(elmValue(elmBuffer_.text(),p,value,bits)){acceptValue(p,value,bits);return;}
+ if(pending_.directProbe){
+  port_.event("direct_probe_no_value",p);pending_={};return;
+ }
  port_.event("elm_no_matching_value",p);pending_.active=false;snap_.timeouts++;
  int i=indexOf(p);if(i>Coolant && ++pidFailures_[i]>=2){snap_.metrics[i].support=Support::Suppressed;snap_.metrics[i].valid=false;}
  if(baselinePid(p)&&++failures_>=3)recover();

@@ -6,8 +6,10 @@
 #include <cstdio>
 #include <cstring>
 LV_FONT_DECLARE(gti_digits_84);
+LV_FONT_DECLARE(gti_digits_96);
+LV_FONT_DECLARE(gti_digits_48);
 #ifndef GTI_FW_VERSION
-#define GTI_FW_VERSION "0.3.2"
+#define GTI_FW_VERSION "0.5.0"
 #endif
 
 namespace dash_ui {
@@ -61,6 +63,11 @@ inline void setArcColor(lv_obj_t* o, uint32_t c, lv_part_t part = LV_PART_INDICA
 }
 inline void setArcOpa(lv_obj_t* o, lv_opa_t v, lv_part_t part = LV_PART_INDICATOR) {
   if (lv_obj_get_style_arc_opa(o, part) != v) lv_obj_set_style_arc_opa(o, v, part);
+}
+inline void setArcAngles(lv_obj_t* o, int start, int end) {
+  if (end > 360) end -= 360;
+  if (lv_arc_get_angle_end(o) != end) lv_arc_set_end_angle(o, end);
+  if (lv_arc_get_angle_start(o) != start) lv_arc_set_start_angle(o, start);
 }
 inline void setBorderOpa(lv_obj_t* o, lv_opa_t v) {
   if (lv_obj_get_style_border_opa(o, LV_PART_MAIN) != v) lv_obj_set_style_border_opa(o, v, 0);
@@ -125,15 +132,15 @@ inline int arcValue(double v, double lo, double hi) {
 // ---- small gap gauges (the bottom opening of a 270 deg dial) ----------------------------
 // Left side grows from the bottom toward 8 o'clock, right side toward 4 o'clock, so both
 // read outward from the bottom centre. Kept clear of the page dots at the very bottom.
-inline constexpr int GAP_R = 212, GAP_W = 5;
+inline constexpr int GAP_R = 225, GAP_W = 5;
 inline constexpr int GAP_L0 = 110, GAP_L1 = 134, GAP_R0 = 46, GAP_R1 = 70;
 inline void buildGap(lv_obj_t* p, Dashboard::Gap& g, bool right, const char* label) {
   g.arc = ring(p, GAP_R, right ? GAP_R0 : GAP_L0, right ? GAP_R1 : GAP_L1, GAP_W, TRACK);
   if (right) lv_arc_set_mode(g.arc, LV_ARC_MODE_REVERSE);
   // Kept inward of the dial's end labels ("0" / "8", "-1.0" / "1.5") at about x 107 and 359.
-  const int cx = right ? 296 : 170;
-  g.value = text(p, "--", cx, 320, &lv_font_montserrat_40);
-  g.label = text(p, label, cx, 364, &lv_font_montserrat_16, MUTED);
+  const int cx = right ? 294 : 172;
+  g.value = text(p, "--", cx, 359, &gti_digits_48);
+  g.label = text(p, label, cx, 396, &lv_font_montserrat_24, MUTED);
 }
 // fraction < 0 hides the fill. Text and colour only change when they differ.
 inline void renderGap(Dashboard::Gap& g, const char* value, double fraction, uint32_t c,
@@ -153,8 +160,8 @@ inline void renderGap(Dashboard::Gap& g, const char* value, double fraction, uin
 inline const char* hint(const gti::Metric& m, const char* unit) {
   if (m.valid) return unit;
   switch (m.support) {
-  case gti::Support::Unsupported: return "NOT SUPPORTED";
-  case gti::Support::Unknown:     return "NOT VERIFIED";
+  case gti::Support::Unsupported: return "NO STD PID";
+  case gti::Support::Unknown:     return "UNVERIFIED";
   case gti::Support::Suppressed:  return "NO RESPONSE";
   default:                         return "WAITING";
   }
@@ -175,5 +182,10 @@ inline uint32_t levelColor(int level) {
 // Normal boost reads white; amber and red only near and above the top of a stock tune.
 inline uint32_t boostColor(double bar) {
   return bar >= 1.4 ? RED : bar >= 1.2 ? AMBER : bar >= 0 ? WHITE : COLD;
+}
+
+inline constexpr double ABS_LOAD_SCALE = 300.0;  // ISO absolute load can exceed 100% on turbo engines.
+inline bool showAbsLoad(const gti::Snapshot& s) {
+  return !s.boost.valid && s.metrics[gti::AbsoluteLoad].valid;
 }
 } // namespace dash_ui

@@ -39,6 +39,7 @@ void Recorder::push(Row& r) {
 void Recorder::event(const char* k, uint32_t a, uint32_t b, bool fault) {
   Row r{};
   r.fault = fault;
+  r.diagnostic = !strncmp(k, "direct_probe_", 13) || !strcmp(k, "capabilities");
   snprintf(r.text, sizeof(r.text),
            "{\"boot\":\"%08lx\",\"ms\":%llu,\"kind\":\"%s\",\"a\":%lu,\"b\":%lu}",
            static_cast<unsigned long>(boot_), static_cast<unsigned long long>(ms()), k,
@@ -47,6 +48,7 @@ void Recorder::event(const char* k, uint32_t a, uint32_t b, bool fault) {
 }
 void Recorder::bytes(const char* k, const uint8_t* p, size_t n, uint32_t seq, uint32_t pid) {
   Row r{};
+  r.diagnostic = !strcmp(k, "direct_probe_reply");
   char hex[489];
   if (n > 244) {
     event("log_payload_oversize", n, 0, true);
@@ -284,6 +286,18 @@ void Recorder::worker() {
       continue;
     }
     if (r.text[0]) {
+      // Rare diagnostic replies have their own bounded journal. Ordinary 4 Hz traffic must
+      // not overwrite the evidence before the user returns from a drive. No raw identifiers
+      // are transmitted; export remains the existing USB command.
+      if (r.diagnostic && disk) {
+        struct stat st{};
+        if (!stat("/logs/diagnostic-latest.jsonl", &st) && st.st_size >= 64 * 1024) {
+          remove("/logs/diagnostic-previous.jsonl");
+          rename("/logs/diagnostic-latest.jsonl", "/logs/diagnostic-previous.jsonl");
+        }
+        FILE* diag = fopen("/logs/diagnostic-latest.jsonl", "a");
+        if (diag) { writeLine(diag, r.text); fclose(diag); }
+      }
       if (file && ftell(file) > 192 * 1024) {
         fclose(file);
         rotate();
@@ -333,7 +347,8 @@ void Recorder::worker() {
         fflush(tripFile);
       // Callers pause acquisition first. BLE event handling remains on another task.
       for (const char* n : {"session-3.jsonl", "session-2.jsonl", "session-1.jsonl",
-                            "session-0.jsonl", "fault-previous.jsonl", "fault-latest.jsonl"})
+                            "session-0.jsonl", "fault-previous.jsonl", "fault-latest.jsonl",
+                            "diagnostic-previous.jsonl", "diagnostic-latest.jsonl"})
         exportFile(n);
       for (const auto& f : tripFiles()) {
         char name[24];

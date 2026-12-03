@@ -6,18 +6,18 @@ using namespace dash_ui;
 namespace {
 struct CellGeo { int cx, y; const char* label; const char* unit; };
 constexpr CellGeo CELLS[5] = {
-  {150, 92, "OIL", "°C"}, {316, 92, "WATER", "°C"},
-  {150, 204, "INTAKE", "°C"}, {316, 204, "BOOST", "bar"},
-  {233, 312, "BATTERY", "V"},
+  {148, 88, "OIL", "°C"}, {318, 88, "WATER", "°C"},
+  {148, 210, "INTAKE", "°C"}, {318, 210, "BOOST", "bar"},
+  {233, 336, "BATTERY", "V"},
 };
 }
 
 void Dashboard::buildQuad() {
   auto* p = pages_[QUAD];
   box(p, 213, 66, 40, 3, RED);
-  quadLines_[0][0] = {233, 86};  quadLines_[0][1] = {233, 298};
-  quadLines_[1][0] = {52, 196};  quadLines_[1][1] = {414, 196};
-  quadLines_[2][0] = {84, 304};  quadLines_[2][1] = {382, 304};
+  quadLines_[0][0] = {233, 88};  quadLines_[0][1] = {233, 308};
+  quadLines_[1][0] = {52, 198};  quadLines_[1][1] = {414, 198};
+  quadLines_[2][0] = {84, 322};  quadLines_[2][1] = {382, 322};
   for (auto& pts : quadLines_) {
     auto* l = lv_line_create(p);
     lv_line_set_points(l, pts, 2);
@@ -26,9 +26,14 @@ void Dashboard::buildQuad() {
   }
   for (int i = 0; i < 5; i++) {
     const auto& g = CELLS[i];
-    cell_[i].label = text(p, g.label, g.cx, g.y, &lv_font_montserrat_18, RED);
-    cell_[i].num = text(p, "--", g.cx, g.y + 22, &lv_font_montserrat_48, MUTED);
-    cell_[i].unit = text(p, g.unit, g.cx, g.y + 74, &lv_font_montserrat_16, MUTED);
+    cell_[i].label = text(p, g.label, g.cx, g.y, &lv_font_montserrat_24, RED);
+    cell_[i].num = text(p, "--", g.cx, g.y + 34, &gti_digits_48, MUTED);
+    cell_[i].unit = text(p, g.unit, g.cx, g.y + 74, &lv_font_montserrat_20, MUTED);
+    // Keep every value/status inside its cell, including absent-PID and negative-boost text.
+    for (auto* label : {cell_[i].label, cell_[i].num, cell_[i].unit}) {
+      lv_obj_set_width(label, i == 4 ? 240 : 152);
+      lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_CLIP);
+    }
   }
 }
 
@@ -50,7 +55,14 @@ void Dashboard::updateQuad(const gti::Snapshot& s, uint32_t) {
     uint32_t c = m.valid ? levelColor(thermalLevel(channel[i], m.value)) : MUTED;
     renderCell(this, cell_[i].num, cell_[i].unit, m, 0, c, "°C");
   }
-  renderCell(this, cell_[3].num, cell_[3].unit, s.boost, 2, s.boost.valid ? boostColor(s.boost.value) : MUTED, "bar");
+  if (showAbsLoad(s)) {
+    setText(cell_[3].label, "ABS LOAD");
+    renderCell(this, cell_[3].num, cell_[3].unit, s.metrics[gti::AbsoluteLoad], 0, COLD, "%");
+  } else {
+    setText(cell_[3].label, "BOOST");
+    renderCell(this, cell_[3].num, cell_[3].unit, s.boost, 2,
+               s.boost.valid ? boostColor(s.boost.value) : MUTED, "bar");
+  }
   const auto& v = s.metrics[gti::Voltage];
   uint32_t vc = !v.valid ? MUTED : (v.value < 12.2 || v.value > 15.2) ? AMBER : WHITE;
   renderCell(this, cell_[4].num, cell_[4].unit, v, 1, vc, "V");
@@ -85,8 +97,8 @@ void Dashboard::buildArcs() {
     const auto& g = SEGS[i];
     seg_[i].arc = ring(p, 212, g.a0, g.a1, 10, TRACK);
     lv_obj_set_style_arc_color(seg_[i].arc, color(g.c), LV_PART_INDICATOR);
-    seg_[i].label = text(p, g.label, g.cx, g.y, &lv_font_montserrat_18, MUTED);
-    seg_[i].num = text(p, "--", g.cx, g.y + 24, &lv_font_montserrat_48, MUTED);
+    seg_[i].label = text(p, g.label, g.cx, g.y, &lv_font_montserrat_24, MUTED);
+    seg_[i].num = text(p, "--", g.cx, g.y + 36, &gti_digits_48, MUTED);
   }
 }
 
@@ -103,7 +115,7 @@ void Dashboard::updateArcs(const gti::Snapshot& s, uint32_t) {
     } else {
       snprintf(b, sizeof(b), "--");
       setArcOpa(seg_[i].arc, 0);
-      setText(seg_[i].label, unavailable(m) ? "NOT SUPPORTED" : g.label);
+      setText(seg_[i].label, unavailable(m) ? "NO STD PID" : g.label);
     }
     setText(seg_[i].num, b);
     setTextColor(seg_[i].num, m.valid ? WHITE : MUTED);

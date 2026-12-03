@@ -44,7 +44,8 @@ import java.util.concurrent.Executors;
  * Daily flow is unchanged from 0.6: open the app and collection starts by itself after permissions.
  */
 public final class MainActivity extends Activity implements TelemetryStore.Listener {
-    private static final int REQ_PERMS = 10, REQ_BT = 11, REQ_EXPORT = 12;
+    private static final int REQ_PERMS = 10, REQ_BT = 11, REQ_EXPORT = 12, REQ_VOICE_LOCATION = 13;
+    private static final int REQ_VOICE_MEDIA = 60;
     private static final int[] NAV_ICONS = {R.drawable.ic_nav_gauge, R.drawable.ic_nav_list, R.drawable.ic_nav_records, R.drawable.ic_nav_settings};
     private static final int[] NAV_LABELS = {R.string.tab_dashboard, R.string.tab_metrics, R.string.tab_records, R.string.tab_settings};
 
@@ -296,16 +297,71 @@ public final class MainActivity extends Activity implements TelemetryStore.Liste
 
     public void openMetric(Metric m) { MetricDetail.show(this, m); }
 
+    public void toggleVoiceLocation() {
+        boolean enable = !VoiceLocation.enabled(this);
+        if (enable && !VoiceLocation.granted(this)) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION}, REQ_VOICE_LOCATION);
+            return;
+        }
+        applyVoiceLocation(enable);
+    }
+
+    public void pickVoiceMedia(int slot) {
+        if (!VoiceAssistant.boardLinked()) {
+            Toast.makeText(this, "请先连接圆屏语音", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(slot <= VoiceMedia.FACE_SPEAK ? "image/*" : "audio/*");
+        startActivityForResult(pick, REQ_VOICE_MEDIA + slot);
+    }
+
+    public void sendVoiceMedia(int slot, byte[] data, boolean preview) {
+        if (!CaptureService.isRunning() || !VoiceAssistant.boardLinked()) {
+            Toast.makeText(this, "请先连接圆屏语音", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        startService(new Intent(this, CaptureService.class).setAction(CaptureService.VOICE_ASSET)
+                .putExtra("slot", slot).putExtra("data", data).putExtra("preview", preview));
+    }
+
+    private void applyVoiceLocation(boolean enabled) {
+        VoiceLocation.setEnabled(this, enabled);
+        if (CaptureService.isRunning())
+            startService(new Intent(this, CaptureService.class).setAction(CaptureService.VOICE_LOCATION));
+        else if (enabled && !Plan.demo(this)) startCapture();
+        renderNow();
+    }
+
     // ---- results ----
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
         if (request == REQ_PERMS) { requesting = false; startWithPermissions(); }
+        if (request == REQ_VOICE_LOCATION) {
+            if (VoiceLocation.granted(this)) applyVoiceLocation(true);
+            else Toast.makeText(this, "附近查询需要精确位置，可稍后在系统权限中开启", Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == REQ_BT) {
+        if (request >= REQ_VOICE_MEDIA && request <= REQ_VOICE_MEDIA + VoiceMedia.HIGH) {
+            if (result != RESULT_OK || data == null || data.getData() == null) return;
+            final int slot = request - REQ_VOICE_MEDIA;
+            final Uri uri = data.getData();
+            Toast.makeText(this, "正在读取文件", Toast.LENGTH_SHORT).show();
+            worker.execute(() -> {
+                try {
+                    byte[] bytes = VoiceMedia.read(this, uri, slot);
+                    ui.post(() -> sendVoiceMedia(slot, bytes, false));
+                } catch (Exception e) {
+                    ui.post(() -> Toast.makeText(this, "无法导入，请换一份常见格式的文件", Toast.LENGTH_LONG).show());
+                }
+            });
+        } else if (request == REQ_BT) {
             requesting = false;
             if (result == RESULT_OK) startWithPermissions();
             else setIssue(new Issue(getString(R.string.issue_bluetooth), getString(R.string.issue_bluetooth_action), ISSUE_BLUETOOTH));

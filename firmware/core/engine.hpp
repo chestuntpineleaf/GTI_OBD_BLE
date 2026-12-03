@@ -54,6 +54,8 @@ struct EnginePort {
   virtual void reconnect() = 0;
   virtual void disconnect() = 0;
   virtual void event(const char* kind, uint32_t a = 0, uint32_t b = 0) = 0;
+  // Complete ELM reply for a bounded capability override probe, kept apart from rolling traffic.
+  virtual void probeReply(uint8_t, const std::string&) {}
 };
 class Engine : private DecoderSink {
   EnginePort& port_;
@@ -69,6 +71,7 @@ class Engine : private DecoderSink {
     bool active = false;
     uint8_t seq = 0, pid = 0;
     uint64_t sent = 0, deadline = 0;
+    bool directProbe = false;
   } pending_;
   std::array<uint64_t, MetricCount> due_{};
   std::array<uint64_t, MetricCount> lastReq_{};
@@ -79,13 +82,18 @@ class Engine : private DecoderSink {
   std::array<uint8_t, 3> capTries_{};
   uint32_t baselineValues_ = 0;
   uint8_t lastDiscovery_ = 0;
+  // Lifetime budget survives reconnects; a fresh boot permits a new verification.
+  std::array<uint8_t, 2> directTries_{};
+  std::array<uint64_t, 2> directDue_{};
+  uint32_t directConfirmed_ = 0;
   void frame(const Frame&) override;
   void parseError(ParseError) override;
   void debug(const uint8_t*, size_t) override;
   void invalidate();
   void transition(State);
   void timeout();
-  void sendPid(uint8_t);
+  void sendPid(uint8_t, bool directProbe = false);
+  int directProbe() const;
   void recover();
   void giveUp();
   void updateCapabilities();

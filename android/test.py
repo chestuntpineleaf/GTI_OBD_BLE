@@ -8,7 +8,7 @@ p.add_argument('--deep-fixture',type=pathlib.Path)
 a=p.parse_args()
 with tempfile.TemporaryDirectory(prefix='obd-test-') as folder:
     subprocess.run([str(a.java_home/'bin/javac'),'--release','8','-encoding','UTF-8','-d',folder,
-        *[str(root/('app/src/main/java/cn/obd/recorder/'+n+'.java')) for n in ('CompanionProtocol','Protocol','PidCatalog','SamplingPlan','ReadRecovery','DeepWire','DeepProbe')],str(root/'tests/CompanionTest.java'),str(root/'tests/DeepProbeTest.java'),str(root/'tests/ReadRecoveryTest.java'),str(root/'tests/ProtocolTest.java'),str(root/'app/src/main/java/cn/obd/recorder/RecoveryPolicy.java'),str(root/'tests/RecoveryPolicyTest.java')],check=True)
+        *[str(root/('app/src/main/java/cn/obd/recorder/'+n+'.java')) for n in ('CompanionProtocol','Protocol','PidCatalog','SamplingPlan','ReadRecovery','DeepWire','DeepProbe','VoicePacket','VoiceProvider','VoicePlayback','VoiceContext','AssetTransfer')],str(root/'tests/CompanionTest.java'),str(root/'tests/DeepProbeTest.java'),str(root/'tests/ReadRecoveryTest.java'),str(root/'tests/ProtocolTest.java'),str(root/'app/src/main/java/cn/obd/recorder/RecoveryPolicy.java'),str(root/'tests/RecoveryPolicyTest.java'),str(root/'tests/VoicePacketTest.java')],check=True)
     cmd=[str(a.java_home/'bin/java'),'-cp',folder,'cn.obd.recorder.ProtocolTest']
     if a.fixture:cmd.append(str(a.fixture))
     subprocess.run(cmd,check=True)
@@ -20,3 +20,4 @@ with tempfile.TemporaryDirectory(prefix='obd-test-') as folder:
     subprocess.run(cmd,check=True)
 
     subprocess.run([str(a.java_home/'bin/java'),'-cp',folder,'cn.obd.recorder.CompanionTest'],check=True)
+    subprocess.run([str(a.java_home/'bin/java'),'-cp',folder,'cn.obd.recorder.VoicePacketTest'],check=True)

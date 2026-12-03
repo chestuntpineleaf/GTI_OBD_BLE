@@ -14,6 +14,7 @@ public final class MetricState {
     public double value = Double.NaN;
     /** Phone elapsedRealtime when the ESP32 sampled the value. */
     public long at;
+    public long epoch = -1; // ESP32 OBD connection; negative for data not received from the board.
     public boolean valid, seen;
     public int support = SUPPORT_UNKNOWN;
     public final Series history = new Series(HISTORY);
@@ -51,7 +52,7 @@ public final class MetricState {
     public double average() { return count == 0 ? Double.NaN : sum / count; }
 
     void reset() {
-        value = Double.NaN; at = 0; valid = seen = false; support = SUPPORT_UNKNOWN;
+        value = Double.NaN; at = 0; epoch = -1; valid = seen = false; support = SUPPORT_UNKNOWN;
         history.clear(); min = max = Double.NaN; sum = 0; count = 0;
     }
 }

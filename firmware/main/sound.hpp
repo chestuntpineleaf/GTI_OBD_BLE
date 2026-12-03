@@ -12,6 +12,10 @@ constexpr int DEFAULT_VOLUME = 50;
 void start(int volume, bool bootChime);
 void setVolume(int volume);
 int volume();
-void chime();  // about 0.6 s two-note chime (boot)
+void chime();  // Embedded startup cue, including its animation sync delay.
 void beep();   // about 0.15 s single note (volume preview)
+void stop();   // cancel queued/playing startup without blocking the caller
+bool record(); // enqueue a microphone capture on the same task as playback
+bool reply();  // enqueue the received assistant audio on the shared speaker
+void thermal(bool high); // A high temperature alert can interrupt voice playback.
 }

@@ -8,6 +8,7 @@ class Recorder {
     char text[1024];   // JSON line, or a binary trip row when trip is true
     bool fault;
     bool trip;
+    bool diagnostic;
   };
   QueueHandle_t queue_ = nullptr;
   std::atomic<uint32_t> dropped_{0};

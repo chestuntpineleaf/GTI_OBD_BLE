@@ -1,3 +1,3 @@
 cmake_minimum_required(VERSION 3.16)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(gti_companion VERSION 0.3.2)
+project(gti_companion VERSION 0.5.0)

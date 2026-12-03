@@ -101,6 +101,10 @@ DASH_DIR="$(dirname "$DASH_SRC")"
 DASH_EXTRA_OBJS=()
 for src in "$DASH_DIR"/dashboard_*.cpp; do
   side="$(basename "$src" .cpp)"
+  # Design previews can replace only the boot scene without touching installed firmware.
+  if [[ "$side" == "dashboard_boot" && -n "${PREVIEW_BOOT_SOURCE:-}" ]]; then
+    src="$PREVIEW_BOOT_SOURCE"
+  fi
   if [[ -f "$src" ]]; then
     "$CXX" "${CXXFLAGS[@]}" -c "$src" -o "$OBJDIR/$side.o"
     DASH_EXTRA_OBJS+=("$OBJDIR/$side.o")
@@ -110,6 +114,9 @@ done
 "$CXX" "${CXXFLAGS[@]}" -c "$FW/core/protocol.cpp" -o "$OBJDIR/protocol.o"
 "$CXX" "${CXXFLAGS[@]}" -c "$FW/core/elm.cpp"      -o "$OBJDIR/elm.o"
 "$CC"  "${CFLAGS[@]}"   -c "$FW/main/fonts/gti_digits_84.c" -o "$OBJDIR/gti_digits_84.o"
+for size in 96 48; do
+  "$CC" "${CFLAGS[@]}" -c "$FW/main/fonts/gti_digits_${size}.c" -o "$OBJDIR/gti_digits_${size}.o"
+done
 PREVIEW_SRC="$HERE/preview_main.cpp"
 [[ "$MODE" == "before" && -f "$FW_WORK/before_src/preview_main.cpp" ]] && PREVIEW_SRC="$FW_WORK/before_src/preview_main.cpp"
 "$CXX" "${CXXFLAGS[@]}" -c "$PREVIEW_SRC" -o "$OBJDIR/preview_main.o"
@@ -119,7 +126,7 @@ echo "[3/3] linking preview_$MODE"
     "$OBJDIR/preview_main.o" "$OBJDIR/dashboard.o" \
     "${DASH_EXTRA_OBJS[@]+${DASH_EXTRA_OBJS[@]}}" \
     "$OBJDIR/engine.o" "$OBJDIR/protocol.o" "$OBJDIR/elm.o" \
-    "$OBJDIR/gti_digits_84.o" \
+    "$OBJDIR/gti_digits_84.o" "$OBJDIR/gti_digits_96.o" "$OBJDIR/gti_digits_48.o" \
     $(cat "$OBJDIR/.manifest") \
     "${LDFLAGS[@]}"
 echo "built: $OUT/preview_$MODE"

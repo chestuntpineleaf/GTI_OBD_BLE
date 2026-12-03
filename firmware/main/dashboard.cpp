@@ -4,43 +4,54 @@
 #include "dashboard_internal.hpp"
 using namespace dash_ui;
 
-void Dashboard::logo(lv_obj_t* p, int x, int y, float scale, int base, uint32_t c) {
+void Dashboard::buildDialLogo() {
   // Original line-drawn, slanted GTI lettering; no downloaded brand artwork.
+  dialLogo_ = box(root_, 180, 74, 106, 44);
+  lv_obj_set_style_bg_opa(dialLogo_, LV_OPA_TRANSP, 0);
   static const float pts[4][12] = {{65, 7, 20, 7, 5, 60, 52, 60, 60, 34, 39, 34},
                                    {86, 7, 143, 7},
                                    {116, 7, 102, 60},
                                    {166, 7, 152, 60}};
   static const int lens[] = {6, 2, 2, 2};
+  constexpr float scale = 0.60f;
   for (int i = 0; i < 4; i++) {
-    auto* l = lv_line_create(p);
+    auto* l = lv_line_create(dialLogo_);
+    lv_obj_remove_flag(l, LV_OBJ_FLAG_CLICKABLE);
     for (int j = 0; j < lens[i]; j++)
-      logoPoints_[base + i][j] = {lv_value_precise_t(pts[i][2 * j] * scale),
-                                  lv_value_precise_t(pts[i][2 * j + 1] * scale)};
-    lv_line_set_points(l, logoPoints_[base + i], lens[i]);
-    lv_obj_set_pos(l, x, y);
-    lv_obj_set_style_line_width(l, std::max(2, int(11 * scale)), 0);
-    lv_obj_set_style_line_color(l, color(c), 0);
+      logoPoints_[i][j] = {lv_value_precise_t(pts[i][2 * j] * scale),
+                           lv_value_precise_t(pts[i][2 * j + 1] * scale)};
+    lv_line_set_points(l, logoPoints_[i], lens[i]);
+    lv_obj_set_style_line_width(l, 6, 0);
+    lv_obj_set_style_line_color(l, color(LOGO_DIAL), 0);
     lv_obj_set_style_line_rounded(l, false, 0);
   }
 }
 
-void Dashboard::buildBoot() {
-  boot_ = box(root_, 0, 0, 466, 466);
-  logo_ = box(boot_, 128, 181, 212, 85);
-  lv_obj_set_style_bg_opa(logo_, 0, 0);
-  logo(logo_, 0, 0, 1.22f, 4, LOGO_BOOT);
-  bootLine_ = box(boot_, 133, 275, 0, 3, RED);
-  bootCaption_ = text(boot_, "G O L F   V I", 233, 299, &lv_font_montserrat_14, MUTED);
-  text(boot_, demo_ ? "DESIGN PREVIEW  /  DEMO" : "DRIVER COMPANION", 233, 367,
-       &lv_font_montserrat_12, MUTED);
+namespace {
+constexpr int RIM_CENTER = 233, RIM_WIDTH = 3;
 }
 
 void Dashboard::buildOuterRing() {
-  // Thin full-ring status indicator painted just inside the glass rim on every page.
-  outerRing_ = ring(root_, 233, 0, 360, 3, BG, 0);
-  lv_arc_set_value(outerRing_, 1000);
-  lv_obj_set_style_arc_color(outerRing_, color(RED), LV_PART_INDICATOR);
-  lv_obj_set_style_arc_opa(outerRing_, 0, LV_PART_INDICATOR);
+  outerRing_ = box(root_, 0, 0, 466, 466);
+  lv_obj_set_style_bg_opa(outerRing_, LV_OPA_TRANSP, 0);
+  for (int i = 0; i < 8; ++i) {
+    auto& area = ringAreas_[i];
+    lv_draw_arc_get_area(RIM_CENTER, RIM_CENTER, RIM_CENTER, i * 45, (i + 1) * 45,
+                         RIM_WIDTH, false, &area);
+    lv_area_increase(&area, 2, 2); // Include anti-aliased pixels at the edges.
+  }
+  lv_obj_add_event_cb(outerRing_, [](lv_event_t* e) {
+    const auto* self = static_cast<Dashboard*>(lv_event_get_user_data(e));
+    lv_draw_arc_dsc_t arc;
+    lv_draw_arc_dsc_init(&arc);
+    arc.center = {RIM_CENTER, RIM_CENTER};
+    arc.radius = RIM_CENTER;
+    arc.width = RIM_WIDTH;
+    arc.end_angle = 360;
+    arc.color = color(self->ringColor_);
+    arc.opa = self->ringOpacity_;
+    lv_draw_arc(lv_event_get_layer(e), &arc);
+  }, LV_EVENT_DRAW_MAIN, this);
   // Edge flash: full-screen transparent obj with a red border that pulses at rev-limit.
   edgeFlash_ = lv_obj_create(root_);
   lv_obj_remove_style_all(edgeFlash_);
@@ -70,9 +81,10 @@ void Dashboard::create(bool demo, void (*retryFn)()) {
   buildBoost();
   buildQuad();
   buildArcs();
-  buildTpms();
+  // TPMS hidden until an external sensor is available.
   buildSetup();
   for (int i = 1; i < PAGE_COUNT; ++i) lv_obj_add_flag(pages_[i], LV_OBJ_FLAG_HIDDEN);
+  buildDialLogo();
   // Page dots; each has a larger invisible hit box that jumps straight to that page.
   constexpr int DOT_W = 10, DOT_GAP = 14, DOT_H = 3, STEP = DOT_W + DOT_GAP;
   const int startX = 233 - (PAGE_COUNT * DOT_W + (PAGE_COUNT - 1) * DOT_GAP) / 2;
@@ -94,6 +106,22 @@ void Dashboard::create(bool demo, void (*retryFn)()) {
   demoBadge_ = text(root_, "DEMO", 233, 16, &lv_font_montserrat_16, RED);
   setHidden(demoBadge_, !demo_);
   buildOuterRing();
+  voicePanel_ = box(root_, 112, 319, 242, 39, TRACK);
+  lv_obj_set_style_radius(voicePanel_, 18, 0);
+  lv_obj_set_style_border_color(voicePanel_, color(RED), 0);
+  lv_obj_set_style_border_width(voicePanel_, 1, 0);
+  voiceText_ = text(voicePanel_, "", 233, 7, &lv_font_montserrat_20, WHITE);
+  setHidden(voicePanel_, true);
+  facePanel_ = box(root_, 0, 0, 466, 466, 0x000000);
+  for (auto& eye : eye_) eye = box(facePanel_, 0, 0, 1, 1, WHITE);
+  faceImage_ = lv_image_create(facePanel_);
+  lv_obj_center(faceImage_);
+  setHidden(faceImage_, true);
+  setHidden(facePanel_, true);
+  thermalPanel_ = box(root_, 104, 365, 258, 38, TRACK);
+  lv_obj_set_style_radius(thermalPanel_, 12, 0);
+  thermalText_ = text(thermalPanel_, "", 233, 6, &lv_font_montserrat_20, WHITE);
+  setHidden(thermalPanel_, true);
   buildBoot();
   page(RPM);
 }
@@ -103,22 +131,32 @@ void Dashboard::setDemo(bool enabled) {
   setHidden(demoBadge_, !enabled);
 }
 
-void Dashboard::page(int p) {
-  int newPage = (p % PAGE_COUNT + PAGE_COUNT) % PAGE_COUNT;
-  if (newPage == page_) return;
-  pageFrom_ = page_;
-  pageDir_ = (newPage > page_) ? -1 : +1;  // left swipe = new page from right
-  int diff = newPage - page_;               // wrap-around: smallest step picks direction
-  if (diff > PAGE_COUNT / 2) pageDir_ = +1;
-  if (diff < -PAGE_COUNT / 2) pageDir_ = -1;
-  page_ = newPage;
-  pageAnimStart_ = 0;
-  for (int i = 0; i < PAGE_COUNT; i++) {
-    lv_obj_set_pos(pages_[i], i == page_ ? (pageDir_ > 0 ? -466 : 466) : 0, 0);
-    setOpa(pages_[i], LV_OPA_COVER);
-    setHidden(pages_[i], !(i == page_ || i == pageFrom_));
-    setBgColor(dots_[i], i == page_ ? RED : DIM);
+void Dashboard::setVoice(const char* status) {
+  if (*status) {
+    setText(voiceText_, status);
+    const bool listening = std::strcmp(status, "LISTENING") == 0;
+    setTextColor(voiceText_, listening ? COLD : WHITE);
   }
+  setHidden(voicePanel_, !*status);
+}
+
+void Dashboard::page(int p) {
+  const int newPage = (p % PAGE_COUNT + PAGE_COUNT) % PAGE_COUNT;
+  if (newPage == page_) return;
+  // Moving two 466×466 panels produced several slow full-screen refreshes per gesture.
+  // Keep the chrome fixed and replace the panel in a single refresh.
+  setHidden(pages_[page_], true);
+  setBgColor(dots_[page_], DIM);
+  page_ = newPage;
+  setHidden(pages_[page_], false);
+  setBgColor(dots_[page_], RED);
+  setHidden(dialLogo_, page_ != RPM && page_ != BOOST);
+}
+
+int Dashboard::swipeDirection(int dx, int dy) {
+  const int travel = std::abs(dx);
+  if (travel < 25 || 3 * travel <= 4 * std::abs(dy)) return 0;
+  return dx < 0 ? 1 : -1;
 }
 
 void Dashboard::attachInput(lv_indev_t* input) {
@@ -141,12 +179,11 @@ void Dashboard::pollInput() {
     touchStart_ = point;
     touchDown_ = bootDone_;
   } else if (down && touchDown_) {
-    int dx = point.x - touchStart_.x, dy = point.y - touchStart_.y;
-    // Position based: a deliberate 32 px horizontal drag works even when slow.
-    if (std::abs(dx) >= 32 && std::abs(dx) > std::abs(dy) * 3 / 2) {
+    const int dx = point.x - touchStart_.x, dy = point.y - touchStart_.y;
+    if (const int step = swipeDirection(dx, dy)) {
       touchDown_ = false;
       lv_indev_wait_release(input_); // Suppress click/long press after a swipe.
-      page(page_ + (dx < 0 ? 1 : -1));
+      page(page_ + step);
       printf("GTI_UI swipe page=%d dx=%d dy=%d\n", page_, dx, dy);
     }
   }
@@ -162,9 +199,9 @@ void Dashboard::peakLongCb(lv_event_t* e) {
 uint32_t Dashboard::focusMask() const {
   using namespace gti;
   switch (page_) {
-  case RPM:   return (1u<<gti::RPM)|(1u<<Speed)|(1u<<MAP)|(1u<<Baro)|(1u<<Oil)|(1u<<Coolant);
-  case BOOST: return (1u<<MAP)|(1u<<Baro)|(1u<<Coolant);
-  case QUAD:  return (1u<<Oil)|(1u<<Coolant)|(1u<<Intake)|(1u<<MAP)|(1u<<Baro)|(1u<<Voltage);
+  case RPM:   return (1u<<gti::RPM)|(1u<<Speed)|(1u<<MAP)|(1u<<Baro)|(1u<<Oil)|(1u<<Coolant)|(1u<<AbsoluteLoad);
+  case BOOST: return (1u<<MAP)|(1u<<Baro)|(1u<<Coolant)|(1u<<AbsoluteLoad);
+  case QUAD:  return (1u<<Oil)|(1u<<Coolant)|(1u<<Intake)|(1u<<MAP)|(1u<<Baro)|(1u<<Voltage)|(1u<<AbsoluteLoad);
   case ARCS:  return (1u<<Throttle)|(1u<<PedalD)|(1u<<Load);
   case TPMS:              // tyres come from BLE sensors, not OBD
   case SETUP:
@@ -216,25 +253,48 @@ void Dashboard::resetPeaks(uint32_t) {
 bool Dashboard::focusStale(const gti::Snapshot& s) const {
   if (s.state != gti::State::Live) return false;
   const uint32_t m = focusMask();
-  for (int i = 0; i < gti::MetricCount; i++)
+  for (int i = 0; i < gti::MetricCount; i++) {
+    // Pressure and load are alternatives in these panels, not simultaneous requirements.
+    if (s.boost.valid && i == gti::AbsoluteLoad) continue;
+    if (showAbsLoad(s) && (i == gti::MAP || i == gti::Baro)) continue;
     if ((m & (1u << i)) && !s.metrics[i].valid && !unavailable(s.metrics[i])) return true;
+  }
   return false;
 }
 
 // --- outer status ring --------------------------------------------------------
 void Dashboard::updateOuterRing(const gti::Snapshot& s, uint32_t bootMs) {
-  // Steady red (gave up, see SETUP), amber (focused metric stale), red breathing (connecting),
-  // off (Live and fresh).
-  uint32_t rc = RED, opa = 0;
-  if (s.state == gti::State::Attention) { rc = RED; opa = 230; }
-  else if (s.state == gti::State::Connecting || s.state == gti::State::WaitingECU ||
-           s.state == gti::State::Recovering) {
-    // 1.8 s breathing, quantised to 8 steps so the full-screen ring repaints ~9 times/s, not every frame.
-    uint32_t ph = bootMs % 1800, amp = ph < 900 ? ph : 1800 - ph;
-    opa = 40 + (amp / 113) * 24;
-  } else if (focusStale(s)) { rc = AMBER; opa = 170; }
-  setArcColor(outerRing_, rc);
-  setArcOpa(outerRing_, lv_opa_t(std::min<uint32_t>(opa, 230)));
+  constexpr uint32_t HALF_CYCLE_MS = 1200;
+  const uint32_t phase = bootMs % (2 * HALF_CYCLE_MS);
+  // Use six brightness steps per half cycle to limit full-ring redraws.
+  const uint32_t step = std::min(phase, 2 * HALF_CYCLE_MS - phase) / 200;
+  uint32_t ringColor = AMBER;
+  uint32_t opacity = 0;
+  switch (s.state) {
+    case gti::State::Live:
+      if (focusStale(s)) {
+        opacity = 170;
+      } else {
+        ringColor = RED;
+        opacity = 42 + 15 * step;
+      }
+      break;
+    case gti::State::Connecting:
+    case gti::State::WaitingECU:
+    case gti::State::Recovering:
+      opacity = 38 + 22 * step;
+      break;
+    case gti::State::Attention:
+      opacity = 195;
+      break;
+    default:
+      break;
+  }
+  if (opacity == ringOpacity_ && (!opacity || ringColor == ringColor_)) return;
+  ringColor_ = ringColor;
+  ringOpacity_ = lv_opa_t(opacity);
+  // Only these regions can change when the ring pulses. The middle of the dial stays cached.
+  for (const auto& area : ringAreas_) lv_obj_invalidate_area(outerRing_, &area);
 }
 
 // --- full-screen red edge flash at rev-limit ---------------------------------
@@ -245,45 +305,11 @@ void Dashboard::updateEdgeFlash(const gti::Snapshot& s, uint32_t bootMs) {
   setBorderOpa(edgeFlash_, (bootMs % 220) < 110 ? 220 : 90);
 }
 
-// --- ease-out slide between pages ---------------------------------------------
-void Dashboard::updatePageAnim(uint32_t bootMs) {
-  if (pageAnimStart_ == 0) {
-    if (page_ != pageFrom_) pageAnimStart_ = bootMs;
-    else return;
-  }
-  uint32_t dt = bootMs - pageAnimStart_;
-  constexpr uint32_t DUR = 240;
-  if (dt >= DUR) {
-    lv_obj_set_pos(pages_[page_], 0, 0);
-    if (pageFrom_ != page_) {
-      setHidden(pages_[pageFrom_], true);
-      lv_obj_set_pos(pages_[pageFrom_], 0, 0);
-    }
-    pageFrom_ = page_;
-    pageAnimStart_ = 0;
-    return;
-  }
-  double t = dt / double(DUR);
-  double k = 1 - (1 - t) * (1 - t) * (1 - t);   // ease-out cubic
-  int travel = int(466 * k);
-  lv_obj_set_pos(pages_[page_], pageDir_ > 0 ? (-466 + travel) : (466 - travel), 0);
-  lv_obj_set_pos(pages_[pageFrom_], pageDir_ > 0 ? travel : -travel, 0);
-}
-
 // --- top-level per-frame tick ------------------------------------------------
 void Dashboard::update(const gti::Snapshot& s, uint32_t bootMs) {
   // Read device coordinates directly: widget hit-testing must not gate page navigation.
   pollInput();
-  if (bootMs < 2000) {
-    bootDone_ = false;
-    setHidden(boot_, false);
-    setOpa(logo_, lv_opa_t(std::clamp(int(bootMs) - 150, 0, 600) * 255 / 600));
-    lv_obj_set_width(bootLine_, std::min<uint32_t>(200, bootMs * 200 / 1200));
-    setOpa(bootCaption_, lv_opa_t(std::clamp(int(bootMs) - 800, 0, 400) * 255 / 400));
-  } else {
-    bootDone_ = true;
-    setHidden(boot_, true);
-  }
+  updateBoot(bootMs);
   lastState_ = s.state;
   bool live = (s.state == gti::State::Live);
   if (s.epoch != lastEpochSeen_) {
@@ -299,14 +325,13 @@ void Dashboard::update(const gti::Snapshot& s, uint32_t bootMs) {
   wasLive_ = live;
   lastEpochSeen_ = s.epoch;
   trackBoost(s, bootMs);
-  auto visible = [this](int p) { return p == page_ || p == pageFrom_; };
-  if (visible(RPM)) updateRpm(s, bootMs);
-  if (visible(BOOST)) updateBoost(s, bootMs);
-  if (visible(QUAD)) updateQuad(s, bootMs);
-  if (visible(ARCS)) updateArcs(s, bootMs);
-  if (visible(TPMS)) updateTpms(s, bootMs);
-  if (visible(SETUP)) updateSetup(s, bootMs);
+  switch (page_) {
+    case RPM:   updateRpm(s, bootMs); break;
+    case BOOST: updateBoost(s, bootMs); break;
+    case QUAD:  updateQuad(s, bootMs); break;
+    case ARCS:  updateArcs(s, bootMs); break;
+    case SETUP: updateSetup(s, bootMs); break;
+  }
   updateOuterRing(s, bootMs);
   updateEdgeFlash(s, bootMs);
-  updatePageAnim(bootMs);
 }

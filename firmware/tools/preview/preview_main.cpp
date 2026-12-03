@@ -12,6 +12,7 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <cassert>
 
 static constexpr int W = 466, H = 466;
 static constexpr uint32_t BG = 0x040507;
@@ -131,14 +132,43 @@ static void run(Dashboard& dash, gti::Snapshot s, uint32_t from, uint32_t to) {
     if (s.lastValue) s.lastValue = t;
     dash.update(s, t);
     g_tick_ms = t;
+    // Offline captures need a complete scene, including labels unchanged between frames.
+    // This is not a hardware FPS benchmark; the board retains incremental repainting.
+    lv_obj_invalidate(lv_screen_active());
     lv_timer_handler();
   }
 }
 static void shot(Dashboard& dash, int page, const gti::Snapshot& s, uint32_t& clock,
                  const std::string& dir, const std::string& name) {
   dash.page(page);
-  run(dash, s, clock, clock + 400);   // > 240 ms page slide + easing
+  run(dash, s, clock, clock + 400);   // Let gauge easing settle for the capture.
   clock += 420;
+  if (page == Dashboard::QUAD) {
+    // Check actual LVGL geometry, not just our layout constants. Covers values and long
+    // unavailable/unknown statuses; 3 px clearance from every divider is required.
+    auto* panel = lv_obj_get_child(lv_screen_active(), Dashboard::QUAD);
+    lv_obj_update_layout(panel);
+    for (unsigned i = 0; i < lv_obj_get_child_count(panel); ++i) {
+      auto* a = lv_obj_get_child(panel, i);
+      if (!lv_obj_check_type(a, &lv_label_class)) continue;
+      lv_area_t r; lv_obj_get_coords(a, &r);
+      for (unsigned j = 0; j < lv_obj_get_child_count(panel); ++j) {
+        auto* b = lv_obj_get_child(panel, j);
+        if (!lv_obj_check_type(b, &lv_line_class)) continue;
+        lv_area_t l; lv_obj_get_coords(b, &l);
+        const auto* pts = lv_line_get_points(b);
+        assert(lv_line_get_point_count(b) == 2);
+        l.x2 = l.x1 + int(std::max(pts[0].x, pts[1].x));
+        l.y2 = l.y1 + int(std::max(pts[0].y, pts[1].y));
+        l.x1 += int(std::min(pts[0].x, pts[1].x));
+        l.y1 += int(std::min(pts[0].y, pts[1].y));
+        bool separate = r.x2 + 3 < l.x1 || r.x1 - 3 > l.x2 ||
+                        r.y2 + 3 < l.y1 || r.y1 - 3 > l.y2;
+        if (!separate) std::fprintf(stderr, "divider overlap: %s\n", lv_label_get_text(a));
+        assert(separate);
+      }
+    }
+  }
   save_frame(dir + "/" + name);
 }
 
@@ -178,8 +208,9 @@ int main(int argc, char** argv) {
   lv_init();
   lv_tick_set_cb(tick_cb);
   lv_display_t* disp = lv_display_create(W, H);
-  static uint8_t buf1[W * H * 4], buf2[W * H * 4];
-  lv_display_set_buffers(disp, buf1, buf2, sizeof(buf1), LV_DISPLAY_RENDER_MODE_FULL);
+  static uint8_t buf1[W * H * 4];
+  // Mirror the panel's area flush contract; the framebuffer above preserves untouched pixels.
+  lv_display_set_buffers(disp, buf1, nullptr, sizeof(buf1), LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_color_format(disp, LV_COLOR_FORMAT_XRGB8888);
   lv_display_set_flush_cb(disp, flush_cb);
   Dashboard dash;
@@ -189,10 +220,14 @@ int main(int argc, char** argv) {
   searching.state = gti::State::Connecting;
   for (auto& m : searching.metrics) { m.valid = false; m.support = gti::Support::Unknown; }
   searching.boost = {};
-  run(dash, searching, 0, 1000);
-  save_frame(dir + "/" + tag + "_boot.png");
-  run(dash, searching, 1000, 2600);
-  uint32_t clock = 2600;
+  // Full, directly rendered startup sequence at 25 fps for the shareable video.
+  for (uint32_t t = 0; t <= Dashboard::BOOT_MS + 500; t += 40) {
+    run(dash, searching, t, t);
+    char name[64]; std::snprintf(name, sizeof(name), "/%s_intro_%03u.png", tag.c_str(), t / 40);
+    save_frame(dir + name);
+  }
+  assert(!dash.booting());
+  uint32_t clock = Dashboard::BOOT_MS + 520;
   shot(dash, Dashboard::RPM, searching, clock, dir, tag + "_link_searching.png");
 
   // Go live; let the 1.2 s self-test sweep finish before the first data capture.
@@ -220,22 +255,77 @@ int main(int argc, char** argv) {
   hot.metrics[gti::Oil].value = 137;
   hot.metrics[gti::Coolant].value = 112;
   shot(dash, Dashboard::QUAD, hot, clock, dir, tag + "_p2_quad_hot.png");
+  gti::Snapshot limits = cruise;
+  limits.metrics[gti::RPM].value = 8000;
+  limits.metrics[gti::Speed].value = 255;
+  limits.metrics[gti::Oil].value = 150;
+  limits.boost.value = -1.0;
+  shot(dash, Dashboard::RPM, limits, clock, dir, tag + "_p0_limits.png");
+  shot(dash, Dashboard::BOOST, limits, clock, dir, tag + "_p1_vacuum.png");
+  noOil.boost = {0, 0, false, gti::Support::Unsupported};
+  shot(dash, Dashboard::QUAD, noOil, clock, dir, tag + "_p2_unavailable.png");
+  gti::Snapshot loadFallback = noOil;
+  setM(loadFallback, gti::AbsoluteLoad, 56 * 100.0 / 255, 0); // From the real 7E8 PID 43 capture.
+  shot(dash, Dashboard::RPM, loadFallback, clock, dir, tag + "_p0_load_fallback.png");
+  shot(dash, Dashboard::BOOST, loadFallback, clock, dir, tag + "_p1_load_fallback.png");
+  shot(dash, Dashboard::BOOST, boost, clock, dir, tag + "_p1_boost_restored.png");
+  shot(dash, Dashboard::QUAD, loadFallback, clock, dir, tag + "_p2_load_fallback.png");
+  shot(dash, Dashboard::QUAD, searching, clock, dir, tag + "_p2_waiting.png");
+  gti::Snapshot negative = cruise;
+  negative.metrics[gti::Oil].value = -40;
+  negative.boost.value = -1.0;
+  shot(dash, Dashboard::QUAD, negative, clock, dir, tag + "_p2_negative.png");
   shot(dash, Dashboard::ARCS, cruise, clock, dir, tag + "_p3_arcs.png");
-  shot(dash, Dashboard::TPMS, cruise, clock, dir, tag + "_p4_tpms_no_sensor.png");
-  gti::Snapshot tp = cruise;
-  const double bar[4] = {2.4, 2.3, 2.4, 1.7}, c[4] = {31, 32, 30, 31};
-  tyres(tp, bar, c);
-  shot(dash, Dashboard::TPMS, tp, clock, dir, tag + "_p4_tpms.png");
   // Engine gave up after its retry budget: red ring, tap to retry.
   gti::Snapshot attention = searching;
   attention.state = gti::State::Attention;
   shot(dash, Dashboard::RPM, attention, clock, dir, tag + "_link_attention.png");
-  shot(dash, Dashboard::SETUP, attention, clock, dir, tag + "_p5_setup_attention.png");
+  shot(dash, Dashboard::SETUP, attention, clock, dir, tag + "_p4_setup_attention.png");
   gti::Snapshot linked = cruise;
   linked.rssi = -61; linked.epoch = 3; linked.timeouts = 1;
   linked.lastValue = 1;   // re-stamped by run(); only needs to be non-zero
   dash.setPhoneLinked(true);
-  shot(dash, Dashboard::SETUP, linked, clock, dir, tag + "_p5_setup.png");
+  shot(dash, Dashboard::SETUP, linked, clock, dir, tag + "_p4_setup.png");
+
+  const int actions[] = {1, -1, -1, 1, 1};
+  const Dashboard::Page expected[] = {Dashboard::RPM, Dashboard::SETUP, Dashboard::ARCS,
+                                      Dashboard::SETUP, Dashboard::RPM};
+  for (unsigned i = 0; i < sizeof(actions) / sizeof(actions[0]); ++i) {
+    dash.page(dash.page() + actions[i]);
+    assert(dash.page() == expected[i]);
+    for (int j = 0; j < Dashboard::PAGE_COUNT; ++j) {
+      auto* panel = lv_obj_get_child(lv_screen_active(), j);
+      assert(lv_obj_has_flag(panel, LV_OBJ_FLAG_HIDDEN) == (j != dash.page()));
+    }
+  }
+  assert(Dashboard::swipeDirection(-25, 6) == 1);
+  assert(Dashboard::swipeDirection(25, -6) == -1);
+  assert(Dashboard::swipeDirection(24, 0) == 0);
+  assert(Dashboard::swipeDirection(30, 40) == 0);
+
+  const char* faces[] = {"idle", "listening", "thinking", "speaking"};
+  for (int i = 0; i < 4; ++i) {
+    dash.setAssistant(Dashboard::Face(i), 1375);
+    lv_refr_now(disp);
+    assert(save_frame(dir + "/" + tag + "_face_" + faces[i] + ".png"));
+  }
+  dash.setAssistant(Dashboard::FaceOff, clock);
+
+  // A pulse or turn-off must repaint the exact same pixels as a full refresh.
+  clock = (clock / 2400 + 1) * 2400;
+  run(dash, searching, clock, clock);
+  for (unsigned i = 1; i <= 3; ++i) {
+    g_tick_ms = clock + 400 * i;
+    gti::Snapshot state = searching;
+    if (i == 3) state.state = gti::State::Stopped;
+    dash.update(state, g_tick_ms);
+    lv_refr_now(disp);
+    std::vector<uint8_t> partial(g_fb, g_fb + sizeof(g_fb));
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(disp);
+    for (size_t j = 0; j < sizeof(g_fb); j += 4)
+      assert(std::memcmp(&partial[j], &g_fb[j], 3) == 0);
+  }
   std::printf("preview %s frames written to %s\n", tag.c_str(), dir.c_str());
   return 0;
 }
